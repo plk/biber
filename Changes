@@ -1,5 +1,5 @@
 Revision history for Biber
-2.23   (unreleased)
+2.23   (2026-11)
        * Config file fix - noinits->noinit nolabels->nolabel and these both only
          contain "<option>" params now, in line with the other similar options.
        * New option --dieonwarning (also in the config file): biber runs to
