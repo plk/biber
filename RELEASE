@@ -30,3 +30,4 @@
     biblio/biber/biber-linux
     biblio/biber/biber-macos
     biblio/biber/biber-windows
+    biblio/biber/biber-cygwin

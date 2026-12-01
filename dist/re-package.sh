@@ -12,13 +12,13 @@ cd ${ROOT}
 declare VER=$1
 declare RELEASE=${2:-"current"}
 declare PACKAGEEXT=""
-declare PLATFORMS=("linux_x86_32" "linux_x86_64" "MSWIN64" "darwinlegacy_x86_64" "darwin_universal")
-declare METAPLATFORMS=("linux" "linux" "windows" "macos" "macos")
-declare SFPLATFORMS=("Linux" "Linux" "Windows" "MacOS" "MacOS")
-declare EXTS=("tar.gz" "tar.gz" "zip" "tar.gz" "tar.gz")
+declare PLATFORMS=("linux_x86_32" "linux_x86_64" "MSWIN64" "cygwin64" "darwinlegacy_x86_64" "darwin_universal")
+declare METAPLATFORMS=("linux" "linux" "windows" "cygwin" "macos" "macos")
+declare SFPLATFORMS=("Linux" "Linux" "Windows" "Cygwin" "MacOS" "MacOS")
+declare EXTS=("tar.gz" "tar.gz" "zip" "tar.gz" "tar.gz" "tar.gz")
 
 if [ -z "$VER" ]; then
-  echo "Must provide a version e.g. 're-package.sh 2.19'"
+  echo "Must provide a version e.g. 're-package.sh 2.23'"
   exit 1
 fi
 
