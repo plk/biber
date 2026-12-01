@@ -60,6 +60,7 @@ t/extradate.t
 t/full-bbl.t
 t/full-bibtex.t
 t/full-dot.t
+t/labelalpha-cache.t
 t/labelalpha.t
 t/labelalphaname.t
 t/labelname.t
@@ -142,6 +143,8 @@ t/tdata/full-bbl.bbl
 t/tdata/full-bbl.bcf
 t/tdata/full-bbl.bib
 t/tdata/general.bcf
+t/tdata/labelalpha-cache.bcf
+t/tdata/labelalpha-cache.bib
 t/tdata/labelalpha.bcf
 t/tdata/labelalpha.bib
 t/tdata/labelalphaname.bcf

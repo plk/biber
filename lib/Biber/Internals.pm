@@ -690,6 +690,10 @@ sub _process_label_attributes {
   my $section = $self->sections->get_section($secnum);
   my @citekeys = $section->get_citekeys;
   my $nindex = first_index {$_ eq $citekey} @citekeys;
+  # The "v" and "l" caches depend on the data list (its name template and visible names),
+  # the name parts and the width options of the label part, not only on the field
+  my $lcachekey = join("\x{10FFFD}", $field // '', $dlist->get_name, ($nameparts // [])->@*,
+                       map {$labelattrs->{$_} // ''} qw(substring_width substring_width_max substring_fixed_threshold));
 
   foreach my $fieldinfo ($fieldstrings->@*) {
     my $field_string = $fieldinfo->[0];
@@ -699,7 +703,7 @@ sub _process_label_attributes {
       # dynamically disambiguated width (individual name disambiguation)
       if ($labelattrs->{substring_width} =~ /v/ and $field) {
         # Use the cache if there is one
-        if (my $lcache = $section->get_labelcache_v($field)) {
+        if (my $lcache = $section->get_labelcache_v($lcachekey)) {
           if ($logger->is_debug()) { # performance tune
             $logger->debug("Using label disambiguation cache (name) for '$field' in section $secnum");
           }
@@ -776,13 +780,13 @@ sub _process_label_attributes {
                            ($nameparts ? '(' . join(',', $nameparts->@*) . ') ' : '') .
                            "in section $secnum:\n " . Data::Dump::pp($lcache));
           }
-          $section->set_labelcache_v($field, $lcache);
+          $section->set_labelcache_v($lcachekey, $lcache);
         }
       }
       # dynamically disambiguated width (list disambiguation)
       elsif ($labelattrs->{substring_width} =~ /l/ and $field) {
         # Use the cache if there is one
-        if (my $lcache = $section->get_labelcache_l($field)) {
+        if (my $lcache = $section->get_labelcache_l($lcachekey)) {
           if ($logger->is_debug()) { # performance tune
             $logger->debug("Using label disambiguation cache (list) for '$field' in section $secnum");
           }
@@ -804,7 +808,7 @@ sub _process_label_attributes {
                            ($nameparts ? '(' . join(',', $nameparts->@*) . ') ' : '') .
                            "in section $secnum:\n " . Data::Dump::pp($lcache));
           }
-          $section->set_labelcache_l($field, $lcache);
+          $section->set_labelcache_l($lcachekey, $lcache);
         }
       }
       # static substring width
