@@ -1,4 +1,10 @@
 Revision history for Biber
+2.24
+       * **INCOMPATIBLE CHANGE** - in sorting, labelyear, labelmonth and
+         labelday now sort as numbers (they sorted as strings), and in a
+         numeric sort column, fallback items which are not numbers (eg. the
+         title in \field{year}\field{title}) now sort as strings among
+         themselves after the numbers (before, they all tied).
 2.23   (2026-11)
        * Config file fix - noinits->noinit nolabels->nolabel and these both only
          contain "<option>" params now, in line with the other similar options.
