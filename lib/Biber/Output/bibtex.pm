@@ -492,8 +492,16 @@ sub create_output_misc {
   my $pa = $Biber::MASTER->get_preamble or return;
   my $fc = Biber::Config->getoption('output_fieldcase');
   my $name = $fc eq 'upper' ? 'PREAMBLE' : $fc eq 'title' ? 'Preamble' : 'preamble';
+  my $outenc = Biber::Config->getoption('output_encoding');
   foreach my $p ($pa->@*) {
-    $self->{output_data}{HEAD} .= "\@${name}{{$p}}\n\n";
+    my $out = $p; # $p aliases the preamble data
+    # As for the entries (and the .bbl's \preamble), convert UTF-8 to macros if
+    # requested or if the output encoding can't represent the preamble
+    if (Biber::Config->getoption('output_safechars') or
+        not eval { encode($outenc, NFC($p), Encode::FB_CROAK | Encode::LEAVE_SRC); 1 }) {
+      $out = latex_recode_output($p);
+    }
+    $self->{output_data}{HEAD} .= "\@${name}{{$out}}\n\n";
   }
   return;
 }
