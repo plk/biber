@@ -8,7 +8,7 @@ no warnings 'utf8';
 use Test::More;
 
 if ($ENV{BIBER_DEV_TESTS}) {
-  plan tests => 7;
+  plan tests => 9;
 }
 else {
   plan skip_all => 'BIBER_DEV_TESTS not set';
@@ -17,6 +17,7 @@ else {
 use IPC::Run3;
 use File::Temp;
 use File::Compare;
+use File::Copy ();
 use File::Which;
 
 
@@ -42,3 +43,19 @@ like($stdout, qr|WARN - Possible typo \(case mismatch\) between citation and dat
 run3  [ $perl, 'bin/biber', '--noconf', '--nolog', '--output-encoding=nosuchencoding', "--output-file=$bbl", 't/tdata/full-bbl.bcf' ], \undef, \$stdout, \$stderr;
 is($? >> 8, 2, 'Unknown output encoding - 1');
 like($stdout, qr|ERROR - Unknown encoding 'nosuchencoding' for option 'output_encoding'|, 'Unknown output encoding - 2');
+
+# Each data list using an undefined sorting template is warned about, not only the
+# first one (the locale lookup autovivified the template)
+{
+  my $dir = File::Temp->newdir();
+  open my $in, '<', 't/tdata/crossrefs.bcf' or die;
+  open my $out, '>', "$dir/nosort.bcf" or die;
+  while (<$in>) { s/sortingtemplatename="nty"/sortingtemplatename="nosuch"/; print $out $_ }
+  close $out;
+  File::Copy::copy('t/tdata/crossrefs.bib', "$dir/crossrefs.bib") or die;
+  foreach my $opts ([], ['--sortlocale=en_US']) {
+    run3  [ $perl, 'bin/biber', '--noconf', '--nolog', $opts->@*, "--output-file=$bbl", "$dir/nosort.bcf" ], \undef, \$stdout, \$stderr;
+    is(scalar(() = $stdout =~ m/uses the sorting template 'nosuch', which is not defined/g), 2,
+       'Undefined sorting template warning for each list ' . join(' ', $opts->@*));
+  }
+}
