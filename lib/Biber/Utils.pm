@@ -212,7 +212,13 @@ sub slurp_switchw {
     $fh->close;
   }
   else {
-    File::Slurper::write_text($filename, $string);
+    # Not File::Slurper::write_text(), which warns about Unicode noncharacters
+    # (U+FDD0-U+FDEF, U+xFFFE, U+xFFFF) in its own scope. They are allowed in
+    # interchange (Unicode Corrigendum #9) and are written unchanged
+    no warnings 'nonchar';
+    open my $fh, '>:utf8', $filename or croak "Couldn't open $filename: $!";
+    print $fh $string or croak "Couldn't write to $filename: $!";
+    close $fh or croak "Couldn't write to $filename: $!";
   }
   return;
 }
@@ -1602,6 +1608,7 @@ sub biber_decode_utf8 {
 
 sub out {
   my ($fh, $string) = @_;
+  no warnings 'nonchar'; # noncharacters are written unchanged
   if (my $enc = ${*$fh}{biber_output_encoding}) { # see open_output()
     print $fh encode($enc, NFC($string), Encode::FB_PERLQQ | Encode::WARN_ON_ERR | Encode::LEAVE_SRC);
   }
@@ -1625,7 +1632,9 @@ sub open_output {
   my $encode;
   if ($enc) {
     if (lc(find_encoding($enc)->name) =~ m/\Autf-?8/) {
-      $layer = ":encoding($enc)";
+      # Not :encoding(UTF-8): Encode's strict UTF-8 encoder refuses noncharacters
+      # (U+FDD0-U+FDEF, U+xFFFE, U+xFFFF), which the layer then writes as the text \x{FDD0}
+      $layer = ':utf8';
     }
     else {
       $layer = ':raw';

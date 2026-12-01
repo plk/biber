@@ -5,7 +5,7 @@ use utf8;
 no warnings 'utf8' ;
 use open qw/:std :utf8/;
 
-use Test::More tests => 96;
+use Test::More tests => 100;
 use Test::Differences;
 unified_diff;
 
@@ -19,6 +19,8 @@ use IPC::Cmd qw( can_run );
 use Cwd;
 use Unicode::Normalize;
 use Encode;
+use File::Temp;
+use File::Slurper;
 
 my $cwd = getcwd;
 
@@ -191,3 +193,20 @@ eq_or_diff([$fy->sort(qw(Duursma Dotinga Doele Dykstra))], [qw(Dykstra Doele Dot
 eq_or_diff([$fy->sort(qw(yn in pyk pik))], [qw(in yn pik pyk)], 'Frisian collation - 2');
 ok(Biber::UCollate->new_sortinit('fy-NL')->eq('Y', 'I'), 'Frisian collation - sortinit');
 ok(not(Biber::UCollate->new_sortinit('nl-NL')->eq('Y', 'I')), 'Other locales are not affected');
+
+# Unicode noncharacters are written unchanged in UTF-8 output, without warnings
+{
+  my @w;
+  local $SIG{__WARN__} = sub { push @w, @_ };
+  my $nc = "x\x{FDD0}y\x{FFFE}";
+  my $buf = '';
+  my $fh = open_output(\$buf, 'UTF-8');
+  out($fh, $nc);
+  close $fh;
+  eq_or_diff($buf, encode_utf8($nc), 'Noncharacters - output');
+  my $tmp = File::Temp->new();
+  slurp_switchw($tmp->filename, $nc);
+  eq_or_diff(decode('utf8', File::Slurper::read_binary($tmp->filename)), $nc, 'Noncharacters - slurp_switchw');
+  eq_or_diff(slurp_switchr($tmp->filename, 'utf8')->$*, $nc, 'Noncharacters - round trip');
+  eq_or_diff(\@w, [], 'Noncharacters - no warnings');
+}
