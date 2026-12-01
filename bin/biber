@@ -406,7 +406,9 @@ my $biberoutput = $biber->get_output_obj;
 
 # Set the output filename and get ref to output object This has to come
 # before .bcf parsing so that we can detect .bcf parsing errors
-# early and clean up
+# early and clean up. Check the encodings first as this opens the output with the
+# output encoding given so far
+normalise_utf8();
 $biberoutput->set_output_target_file($outfile);
 
 # Fake some necessary .bcf parts if in tool mode
