@@ -4,7 +4,7 @@ use warnings;
 use utf8;
 no warnings 'utf8';
 
-use Test::More tests => 15;
+use Test::More tests => 18;
 use Test::Differences;
 unified_diff;
 
@@ -412,3 +412,10 @@ my $un2 = q|    \entry{kullback:related}{book}{}{}
 # uniquename in related entries
 eq_or_diff($out->get_output_entry('kullback', $main), $un1, 'Related uniquename - 1');
 eq_or_diff($out->get_output_entry('kullback:related', $main), $un2, 'Related uniquename - 2');
+
+# A related/crossref dependent which is found but dropped by a sourcemap is
+# treated as missing (it used to crash)
+my $bibentries = $biber->sections->get_section(0)->bibentries;
+ok(defined($bibentries->entry('relnull1')), 'Dropped dependent - 1');
+is_deeply($bibentries->entry('relnull1')->get_field('related'), [], 'Dropped dependent - 2');
+ok(!defined($bibentries->entry('relnull1')->get_field('crossref')), 'Dropped dependent - 3');

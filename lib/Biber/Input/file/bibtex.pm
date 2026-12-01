@@ -261,7 +261,7 @@ sub extract_entries {
             # if create entry returns false, remove the key from the cache and section
             $section->del_citekey($wanted_key);
             $cache->{orig_key_order}{$filename}->@* = grep {$wanted_key ne $_} $cache->{orig_key_order}{$filename}->@*;
-            biber_warn("Entry with key '$wanted_key' in section '$secnum' is cited and found but not created (likely due to sourcemap)");
+            biber_warn("Entry with key '$wanted_key' in section '$secnum' is cited and found but not created");
           }
         }
         # found a key, remove it from the list of keys we want
@@ -282,7 +282,7 @@ sub extract_entries {
               # if create entry returns false, remove the key from the cache
               $section->del_citekey($wanted_key);
               $cache->{orig_key_order}{$filename}->@* = grep {$rk ne $_} $cache->{orig_key_order}{$filename}->@*;
-            biber_warn("Entry with key '$rk' in section '$secnum' is cited and found but not created (likely due to sourcemap)");
+            biber_warn("Entry with key '$rk' in section '$secnum' is cited and found but not created");
             }
             if ($section->has_cited_citekey($wanted_key)) {
               $section->add_citekeys($rk);

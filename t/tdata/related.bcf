@@ -571,6 +571,12 @@
         <bcf:map_step map_field_source="pdf" map_field_target="file"/>
       </bcf:map>
     </bcf:maps>
+    <bcf:maps datatype="bibtex" level="user">
+      <bcf:map>
+        <bcf:map_step map_field_source="NOTE" map_match="\Adrop\z" map_final="1"/>
+        <bcf:map_step map_entry_null="1"/>
+      </bcf:map>
+    </bcf:maps>
   </bcf:sourcemap>
   <!-- LABELALPHA NAME TEMPLATE -->
   <bcf:labelalphanametemplate name="global">
@@ -2041,6 +2047,7 @@
     <bcf:citekey order="4" intorder="1">s2</bcf:citekey>
     <bcf:citekey order="5" intorder="1">kullback</bcf:citekey>
     <bcf:citekey order="6" intorder="1">kullback:related</bcf:citekey>
+    <bcf:citekey order="7" intorder="1">relnull1</bcf:citekey>
   </bcf:section>
   <!-- SORTING -->
   <bcf:sortingtemplate name="nty">

@@ -4855,6 +4855,11 @@ sub get_dependents {
         }
         $missing->@* = "${package}::extract_entries"->(locate_data_file($name), $encoding, $missing);
       }
+      # Keys which were found but not created (skipped because of bad data or
+      # by a sourcemap) are missing too
+      foreach my $dk ($new_deps->@*) {
+        push $missing->@*, $dk unless $section->bibentry($dk) or $section->get_citekey_alias($dk) or first {$dk eq $_} $missing->@*;
+      }
     }
 
     if ($logger->is_debug()) {# performance tune
