@@ -86,6 +86,7 @@ t/datalists.t
 t/sort-order.t
 t/sort-names.t
 t/sort-uc.t
+t/sort-types.t
 t/tbt-errors.t
 t/tool.t
 t/tool-bltxml.t
@@ -194,6 +195,8 @@ t/tdata/sort-names.bcf
 t/tdata/sort-names.bib
 t/tdata/sort-uc.bcf
 t/tdata/sort-uc.bib
+t/tdata/sort-types.bcf
+t/tdata/sort-types.bib
 t/tdata/tool.bib
 t/tdata/truncation.bcf
 t/tdata/truncation.bib

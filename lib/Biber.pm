@@ -3337,7 +3337,6 @@ sub generate_sortdataschema {
   $list->set_sortingtemplate($schema); # link the sort schema into the list
 
   foreach my $sort ($schema->{spec}->@*) {
-    # Assume here that every item in a sorting spec section is the same datatype
     # See header for data structure
     my $direction = '';
     while (my ($sopt, $val) = each $sort->[0]->%*) {
@@ -3347,9 +3346,18 @@ sub generate_sortdataschema {
         }
       }
     }
-    my $spec = $dm->{sortdataschema}->([keys $sort->[1]->%*]->[0]);
+    # The items are fallbacks for each other, so they need not all have the type of the
+    # first one. A numeric column with other items which are not numeric fields or numeric
+    # literals gets a second, string, key which sorts the values which are not numbers.
+    my @items = $sort->@[1..$sort->$#*];
+    my $spec = $dm->{sortdataschema}->([keys $items[0]->%*]->[0]);
+    my $mixed = ($spec eq 'int' and
+                 grep {my ($name, $attrs) = $_->%*;
+                       $attrs->{literal} ? not looks_like_number($name)
+                                         : $dm->{sortdataschema}->($name) ne 'int'} @items[1..$#items]);
     push $ds->@*, {spec  => "$direction$spec",
-                   $spec => 1}; # Speed shortcut for sortkey extraction sub
+                   $spec => 1, # Speed shortcut for sortkey extraction sub
+                   ($mixed ? (strspec => "${direction}str") : ())};
 
   }
   $list->set_sortdataschema($ds);
@@ -4340,7 +4348,7 @@ sub sort_list {
   my %localecollators;
 
   # Instantiate Sort::Key sorter with correct data schema
-  my $sorter = multikeysorter(map {$_->{spec}} $lsds->@*);
+  my $sorter = multikeysorter(map {($_->{spec}, $_->{strspec} // ())} $lsds->@*);
 
   # Sorting cache to shortcut expensive UCA keygen, per sorting field
   my @cache;
@@ -4373,6 +4381,16 @@ sub sort_list {
     push @collateobjs, [$cobj, \%fc];
   }
 
+  # UCA sort key for the value of sorting field $i
+  my $strkey = sub {
+    my ($i, $sortfield) = @_;
+    return $cache[$i]{$sortfield} //= do {
+      my ($cobj, $fc) = $collateobjs[$i]->@*;
+      $cobj->change($fc->%*);
+      $cobj->getSortKey($sortfield);
+    };
+  };
+
   # Sort::Key sort key extractor called on each element of array to be sorted and
   # returns an array of the sorting keys for each sorting field.
   my $extract = sub {
@@ -4393,13 +4411,13 @@ sub sort_list {
         # normalise all strings to a large int so that they sort after real ints
         # as a fallback
         push @d, looks_like_number($sortfield) ? $sortfield : 2000000000;
+        # ... and sort them among themselves if they can be fallback strings
+        if ($lsds->[$i]{strspec}) {
+          push @d, looks_like_number($sortfield) ? '' : $strkey->($i, $sortfield);
+        }
       }
       else {
-        push @d, $cache[$i]{$sortfield} //= do {
-          my ($cobj, $fc) = $collateobjs[$i]->@*;
-          $cobj->change($fc->%*);
-          $cobj->getSortKey($sortfield);
-        };
+        push @d, $strkey->($i, $sortfield);
       }
     }
     return @d;
