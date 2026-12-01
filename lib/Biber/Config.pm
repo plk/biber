@@ -393,6 +393,7 @@ sub _config_file_set {
                                                             qr/\Amember\z/,
                                                             qr/\Anoinit\z/,
                                                             qr/\Anolabel\z/,
+                                                            qr/\Anolabelwidthcount\z/,
                                                             qr/\Aalsoset\z/,
                                                             qr/\Aconstraints\z/,
                                                             qr/\Aconstraint\z/,
@@ -577,9 +578,10 @@ sub _config_file_set {
     elsif (lc($k) eq 'nosort') {
       Biber::Config->setconfigfileoption($k, $v->{option});
     }
-    # noinit and nolabel are in ForceArray, so $v is an array
+    # noinit, nolabel and nolabelwidthcount are in ForceArray, so $v is an array
     elsif (lc($k) eq 'noinit' or
-           lc($k) eq 'nolabel' ) {
+           lc($k) eq 'nolabel' or
+           lc($k) eq 'nolabelwidthcount') {
       Biber::Config->setconfigfileoption($k, $v->[0]{option});
     }
     # rather complex options
