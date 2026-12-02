@@ -1,5 +1,5 @@
 Revision history for Biber
-2.24
+2.24 (2026-11)
        * **INCOMPATIBLE CHANGE** - in sorting, labelyear, labelmonth and
          labelday now sort as numbers (they sorted as strings), and in a
          numeric sort column, fallback items which are not numbers (eg. the
