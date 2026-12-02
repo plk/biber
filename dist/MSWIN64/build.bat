@@ -61,7 +61,7 @@ CALL C:\Strawberry\perl\site\bin\pp.bat ^
   --module=File::Find::Rule ^
   --module=Text::CSV_XS ^
   --module=DateTime ^
-  --module=C:/Strawberry/perl/site/lib/Win32/Unicode.pm ^
+  --module=Win32::Unicode ^
   --link=C:/strawberry/c/bin/libxslt-1__.dll ^
   --link=C:/strawberry/c/bin/libexslt-0__.dll ^
   --link=C:/strawberry/c/bin/zlib1__.dll ^
