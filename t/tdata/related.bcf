@@ -2048,6 +2048,7 @@
     <bcf:citekey order="5" intorder="1">kullback</bcf:citekey>
     <bcf:citekey order="6" intorder="1">kullback:related</bcf:citekey>
     <bcf:citekey order="7" intorder="1">relnull1</bcf:citekey>
+    <bcf:citekey order="8" intorder="1">relnullalias</bcf:citekey>
   </bcf:section>
   <!-- SORTING -->
   <bcf:sortingtemplate name="nty">

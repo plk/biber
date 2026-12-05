@@ -4,7 +4,7 @@ use warnings;
 use utf8;
 no warnings 'utf8';
 
-use Test::More tests => 18;
+use Test::More tests => 21;
 use Test::Differences;
 unified_diff;
 
@@ -419,3 +419,10 @@ my $bibentries = $biber->sections->get_section(0)->bibentries;
 ok(defined($bibentries->entry('relnull1')), 'Dropped dependent - 1');
 is_deeply($bibentries->entry('relnull1')->get_field('related'), [], 'Dropped dependent - 2');
 ok(!defined($bibentries->entry('relnull1')->get_field('crossref')), 'Dropped dependent - 3');
+
+# A cited ids alias whose entry is found but not created (here skipped because
+# of a bad name) is dropped along with its entry (it used to crash)
+my $section0 = $biber->sections->get_section(0);
+ok(!$section0->has_cited_citekey('relnullalias'), 'Alias of skipped entry - 1');
+ok(!$section0->has_cited_citekey('relnull3'), 'Alias of skipped entry - 2');
+ok(!defined($bibentries->entry('relnull3')), 'Alias of skipped entry - 3');
