@@ -59,4 +59,5 @@ fi
 
 scp biber-darwin_universal.tar.gz philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/MacOS/biber-darwin_universal.tar.gz
 
-
+cd
+\rm -rf /tmp/b
