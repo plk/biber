@@ -1224,7 +1224,7 @@ sub validate_biber_xml {
   require XML::LibXML;
 
   # Set up XML parser
-  my $xmlparser = XML::LibXML->new();
+  my $xmlparser = XML::LibXML->new(%XML_PARSER_SAFE);
   $xmlparser->line_numbers(1); # line numbers for more informative errors
 
   # Set up schema

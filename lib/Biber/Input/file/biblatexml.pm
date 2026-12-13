@@ -120,7 +120,7 @@ sub extract_entries {
   # Set up XML parser and namespace
   my $xml = slurp_switchr($filename)->$*;
   $xml = NFD($xml);# Unicode NFD boundary
-  my $bltxml = XML::LibXML->load_xml(string => $xml);
+  my $bltxml = XML::LibXML->load_xml(string => $xml, %XML_PARSER_SAFE);
   my $xpc = XML::LibXML::XPathContext->new($bltxml);
   $xpc->registerNs($NS, $BIBLATEXML_NAMESPACE_URI);
 

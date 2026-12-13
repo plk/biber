@@ -379,7 +379,7 @@ sub parse_ctrlfile {
   }
 
   $checkbuf = NFD($checkbuf);# Unicode NFD boundary
-  unless (eval "XML::LibXML->load_xml(string => \$checkbuf)") {
+  unless (eval {XML::LibXML->load_xml(string => $checkbuf, %XML_PARSER_SAFE)}) {
     my $output = $self->get_output_obj->get_output_target_file;
     unlink($output) unless $output eq '-';# ignore deletion of STDOUT marker
     biber_error("$ctrl_file_path is malformed, last biblatex run probably failed. Deleted $output");
@@ -422,7 +422,7 @@ sub parse_ctrlfile {
       goto LOADCF;
     }
 
-    my $CF = XML::LibXML->load_xml(location => $ctrl_file_path);
+    my $CF = XML::LibXML->load_xml(location => $ctrl_file_path, %XML_PARSER_SAFE);
     my $stylesheet = $xslt->parse_stylesheet($CFstyle);
     my $CFhtml = $stylesheet->transform($CF);
     $stylesheet->output_file($CFhtml, $ctrl_file_path . '.html');

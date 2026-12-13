@@ -44,6 +44,7 @@ our @EXPORT = qw{
                   %RSTRINGS
                   %USEDSTRINGS
                   %YEARDIVISIONS
+                  %XML_PARSER_SAFE
               };
 
 # Version of biblatex control file which this release expects. Matched against version
@@ -51,6 +52,15 @@ our @EXPORT = qw{
 our $BCF_VERSION = '3.11';
 # Format version of the .bbl. Used when writing the .bbl
 our $BBL_VERSION = '3.3';
+
+# Options for parsing XML which may come from documents (datasources, the
+# .bcf). Never load external DTDs or entities or access the network, as
+# XML::LibXML did by default before 2.0202, so that a crafted file cannot
+# read local files or make network requests. These are the defaults
+# in current XML::LibXML, so this changes nothing for valid input
+our %XML_PARSER_SAFE = (no_network      => 1,
+                        load_ext_dtd    => 0,
+                        expand_entities => 0);
 
 # Global flags needed for sorting
 our $BIBER_SORT_FINAL;

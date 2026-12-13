@@ -98,6 +98,7 @@ t/uniqueness.t
 t/uniqueness-nameparts.t
 t/utils.t
 t/xdata.t
+t/xml-external.t
 t/tdata/annotations.bib
 t/tdata/annotations.bcf
 t/tdata/basic-misc.bcf
@@ -219,6 +220,10 @@ t/tdata/uniqueness-nameparts.bib
 t/tdata/xdata.bcf
 t/tdata/xdata.bib
 t/tdata/xdata.bltxml
+t/tdata/xml-external-dtd.bltxml
+t/tdata/xml-external-entity.bltxml
+t/tdata/xml-external-secret.txt
+t/tdata/xml-external.dtd
 testfiles/Unicode-tests-preserved-NF.zip
 testfiles/testCP.pl
 testfiles/test.bcf

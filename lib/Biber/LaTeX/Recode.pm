@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use parent qw(Exporter);
 use Biber::Config;
+use Biber::Constants;
 use Digest::MD5 qw( md5_hex );
 use Encode;
 use File::Slurper;
@@ -116,7 +117,7 @@ sub init_sets {
 
   # Read driver config file
   my $xml = Biber::Utils::slurp_switchr($mapdata)->$*;
-  my $doc = XML::LibXML->load_xml(string => $xml);
+  my $doc = XML::LibXML->load_xml(string => $xml, %XML_PARSER_SAFE);
   my $xpc = XML::LibXML::XPathContext->new($doc);
 
   my @types = qw(letters diacritics punctuation symbols negatedsymbols superscripts cmdsuperscripts dings greek);

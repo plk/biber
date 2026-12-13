@@ -1,0 +1,2 @@
+<!-- Deliberately not well-formed: if biber loads this external DTD, the parse fails -->
+<!ENTITY broken

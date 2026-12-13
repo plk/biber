@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- External DTD which biber must not load -->
+<!DOCTYPE bltx:entries SYSTEM "xml-external.dtd">
+<bltx:entries xmlns:bltx="http://biblatex-biber.sourceforge.net/biblatexml">
+  <bltx:entry id="xxe2" entrytype="book">
+    <bltx:names type="author">
+      <bltx:name>
+        <bltx:namepart type="given">Ann</bltx:namepart>
+        <bltx:namepart type="family">Author</bltx:namepart>
+      </bltx:name>
+    </bltx:names>
+    <bltx:title>Title</bltx:title>
+    <bltx:date>2020</bltx:date>
+  </bltx:entry>
+</bltx:entries>
