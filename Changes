@@ -1,4 +1,7 @@
 Revision history for Biber
+2.25 (2027-)
+       * Misc bug fixes
+       * XML remove execution bug fix
 2.24 (2026-11)
        * **INCOMPATIBLE CHANGE** - in sorting, labelyear, labelmonth and
          labelday now sort as numbers (they sorted as strings), and in a

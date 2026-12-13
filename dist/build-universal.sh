@@ -27,12 +27,12 @@ if [ "$DSCANCACHE" = "1" ]; then
 fi
 
 mkdir $DIR
-tart run --net-bridged=en1 --no-graphics --suspendable tahoe-build &
+tart run --net-bridged=en1 --no-graphics tahoe-build &
 until ping -c1 -W1 bbf-osx26 &>/dev/null; do sleep 1; done; echo "bbf-osx26 up"
 ssh philkime@bbf-osx26 "export PATH=/opt/homebrew/bin:/opt/homebrew/sbin:\$PATH;cd biblatex-biber;git checkout $BRANCH;git pull;perl ./Build.PL;./Build installdeps;./Build install;cd dist/darwin_arm64;$SCANCACHE./build.sh;~/pp_osx_codesign_fix biber-darwin_arm64;cd ~/biblatex-biber;./Build realclean;cd dist/darwin_arm64;security unlock-keychain -p \$(</Users/philkime/.pw) login.keychain;codesign --verbose --sign 45MA3H23TG --force --timestamp --options runtime biber-darwin_arm64"
 scp philkime@bbf-osx26:biblatex-biber/dist/darwin_arm64/biber-darwin_arm64 $DIR/
 ssh philkime@bbf-osx26 "\\rm -f biblatex-biber/dist/darwin_arm64/biber-darwin_arm64"
-tart suspend tahoe-build
+tart stop tahoe-build
 
 cd $DIR
 echo "Downloading x86_64 binary ... make sure it's the one you want"
