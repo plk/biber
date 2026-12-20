@@ -1,4 +1,5 @@
 * If first release in a new year, update copyright and licensing in files
+* Bump Business::ISBN::Data and Mozilla::CA to latest
 * Change content, if necessary, of README.md
 * Change version string in and content of "Changes" file
 * Change version strings in doc and update volatile doc info (e.g. compat matrix)

@@ -84,6 +84,7 @@ my $builder = $class->new(
                  'LWP::UserAgent' => 0,
                  'LWP::Protocol::https' => 0,
                  'Business::ISBN' => '3.014',
+                 'Business::ISBN::Data' => '20261218.001',
                  'Business::ISSN' => 0,
                  'Business::ISMN' => 0,
                  'Lingua::Translit' => '0.28',
