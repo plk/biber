@@ -2652,7 +2652,7 @@ sub process_labelname {
     }
   }
 
-  unless ($be->get_labelname_info) {
+  unless ($be->get_labelname_info->@*) {
     if ($logger->is_debug()) {# performance tune
       $logger->debug("Could not determine the labelname source of entry $citekey");
     }
