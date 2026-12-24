@@ -1,6 +1,12 @@
 package Biber::Config;
 use v5.24;
 
+use constant {
+  EXIT_OK => 0,
+  EXIT_ERROR => 2
+};
+
+use Biber::CodePage qw( :DEFAULT );
 use Biber::Constants;
 use Biber::Utils;
 use IPC::Cmd qw( can_run );
@@ -68,8 +74,8 @@ $CONFIG->{state}{xrefkeys} = {};
 $CONFIG->{state}{citkey_aliases} = {};
 
 # Record of which entries have inherited from other fields. Used for loop detection.
-$CONFIG->{state}{crossref} = [];
-$CONFIG->{state}{xdata} = [];
+$CONFIG->{state}{crossref} = {};
+$CONFIG->{state}{xdata} = {};
 
 $CONFIG->{state}{seenkeys} = {};
 $CONFIG->{globalstate}{seenkeys} = {};
@@ -106,8 +112,8 @@ sub _init {
   $CONFIG->{state}{crossrefkeys} = {};
   $CONFIG->{state}{xrefkeys} = {};
   $CONFIG->{state}{datafiles} = [];
-  $CONFIG->{state}{crossref} = [];
-  $CONFIG->{state}{xdata} = [];
+  $CONFIG->{state}{crossref} = {};
+  $CONFIG->{state}{xdata} = {};
   $CONFIG->{state}{mslang} = {};
 
   return;
@@ -129,7 +135,14 @@ sub _initopts {
   unless (defined($opts->{noconf})) {
     # if a config file was given as cmd-line arg, it overrides all other
     # config file locations
-    unless ( defined($opts->{configfile}) and -f $opts->{configfile} ) {
+    if (defined($opts->{configfile})) {
+      unless (-f $opts->{configfile}) {
+        # The logger isn't set up yet
+        say STDERR "ERROR - Cannot find config file '$opts->{configfile}'";
+        exit EXIT_ERROR;
+      }
+    }
+    else {
       $opts->{configfile} = config_file();
     }
   }
@@ -148,6 +161,12 @@ sub _initopts {
       Biber::Config->setoption($k, $v->{option});
     }
   }
+
+  # Start without global biblatex options from any earlier Biber object, so that
+  # the hard-coded defaults below are only skipped for options which the config
+  # files of this run set
+  $CONFIG->{options}{biblatex}{GLOBAL} = {};
+  $CONFIG->{configfile_datamodels} = [];
 
   # There is a special default config file for tool mode
   # Referring to as yet unprocessed cmd-line tool option as it isn't processed until below
@@ -168,7 +187,9 @@ sub _initopts {
   # Set hard-coded biblatex option defaults
   # This has to go after _config_file_set() as this is what defines option scope
   # in tool mode (from the .conf file)
+  # but they are only defaults: don't overwrite values from the config files
   foreach (keys %CONFIG_DEFAULT_BIBLATEX) {
+    next if defined($CONFIG->{options}{biblatex}{GLOBAL}{$_});
     Biber::Config->setblxoption(0, $_, $CONFIG_DEFAULT_BIBLATEX{$_});
   }
 
@@ -178,10 +199,9 @@ sub _initopts {
     # If we don't we can get errors when constructing the sorting call to eval() later
     if (lc($copt) eq 'collate_options') {
       my $collopts = Biber::Config->getoption('collate_options');
-      my $copt_h = eval "{ $opts->{$copt} }" or croak('Bad command-line collation options');
       # Override defaults with any cmdline settings
-      foreach my $co (keys $copt_h->%*) {
-        $collopts->{$co} = $copt_h->{$co};
+      foreach my $co (keys $opts->{$copt}->%*) {
+        $collopts->{$co} = $opts->{$copt}{$co};
       }
       Biber::Config->setconfigfileoption('collate_options', $collopts);
     }
@@ -190,25 +210,10 @@ sub _initopts {
     }
   }
 
-  # Decode ARGV to UTF8, not NFD yet ...
-  @ARGV = map { decode_utf8($_) } @ARGV;
-
-  # Determine the input Unicode form so we can make sure output filenames are the
-  # same format
-  if (checkNFC($ARGV[0])) {
-    Biber::Config->setoption('UFORM', 'NFC');
-  }
-  elsif (checkNFC($ARGV[0])) {
-    Biber::Config->setoption('UFORM', 'NFD');
-  }
-  else { # Mixed NFC/NFD so set it platform dependent
-    if ($^O =~ /(?:Mac|darwin)/) {
-      Biber::Config->setoption('UFORM', 'NFD');
-    }
-    else {
-      Biber::Config->setoption('UFORM', 'NFC');
-    }
-  }
+  # Decode ARGV according to system CS.
+  # On entry to a program, @ARGV is always a byte string encoded by system CS.
+  # We use it as a proper Unicode string.
+  @ARGV =  map { decode_CS_system( $_ );  } @ARGV;
 
   # Record the $ARGV[0] name for future use
   if (Biber::Config->getoption('tool')) {
@@ -229,8 +234,11 @@ sub _initopts {
 
   # Set log file name
   my $biberlog;
+  my $biberlog_bytes;
   if (my $log = Biber::Config->getoption('logfile')) { # user specified logfile name
-    $log = Biber::Utils::biber_decode_utf8($log);
+      # Note: $log is byte string in system CS obtained from @ARGV,
+      # presumably before @ARGV was decoded
+    $log = decode_CS_system( $log );
     # Sanitise user-specified log name
     $log =~ s/\.blg\z//xms;
     $biberlog = $log . '.blg';
@@ -259,9 +267,8 @@ sub _initopts {
     }
   }
 
-  # Sanitise log file name to the same as the input .bcf
   if ($biberlog) {
-    $biberlog = normalize(Biber::Config->getoption('UFORM'), $biberlog);
+      $biberlog_bytes = encode_CS_system( $biberlog ); 
   }
 
   # cache meta markers since they are referenced in the oft-called _get_handler
@@ -329,13 +336,15 @@ sub _initopts {
 |;
 
   # Only want a logfile appender if --nolog isn't set
+  # Use byte string for name of log file, since that is what is passed to 
+  # calls for opening files, etc.
   if ($LOGLEVEL_F ne 'OFF') {
     $l4pconf .= qq|
     log4perl.category.logfile                          = $LOGLEVEL_F, Logfile
     log4perl.appender.Logfile                          = Log::Log4perl::Appender::File
     log4perl.appender.Logfile.utf8                     = 1
     log4perl.appender.Logfile.Threshold                = $LOGLEVEL_F
-    log4perl.appender.Logfile.filename                 = $biberlog
+    log4perl.appender.Logfile.filename                 = $biberlog_bytes
     log4perl.appender.Logfile.mode                     = clobber
     log4perl.appender.Logfile.layout                   = Log::Log4perl::Layout::PatternLayout
     log4perl.appender.Logfile.layout.ConversionPattern = [%r] %F{1}:%L> %p - %m%n
@@ -355,6 +364,14 @@ sub _initopts {
 
   if (Biber::Config->getoption('debug')) {
     $screen->info("DEBUG mode: all messages are logged to '$biberlog'")
+  }
+  if ($^O eq 'MSWin32') {
+      # Find what CodePage did about code page settings, and add to biber's
+      # tracing information.
+      my $CPlog = Biber::CodePage::get_CS_log();
+      # Indent the lines:
+      $CPlog = join( "\n", map { "  $_" } split("\n", $CPlog, -1) );
+      $logger->trace( "CodePage log:\n$CPlog" );
   }
 
   return;
@@ -392,6 +409,7 @@ sub _config_file_set {
                                                             qr/\Amember\z/,
                                                             qr/\Anoinit\z/,
                                                             qr/\Anolabel\z/,
+                                                            qr/\Anolabelwidthcount\z/,
                                                             qr/\Aalsoset\z/,
                                                             qr/\Aconstraints\z/,
                                                             qr/\Aconstraint\z/,
@@ -403,6 +421,8 @@ sub _config_file_set {
                                                             qr/\A(?:or)?filter\z/,
                                                             qr/\Asortexclusion\z/,
                                                             qr/\Aexclusion\z/,
+                                                            qr/\Asortinclusion\z/,
+                                                            qr/\Ainclusion\z/,
                                                             qr/\Asortingtemplate\z/,
                                                             qr/\Aconstant\z/,
                                                             qr/\Asort\z/,
@@ -410,6 +430,9 @@ sub _config_file_set {
                                                             qr/\Asortitem\z/,
                                                             qr/\Auniquenametemplate\z/,
                                                             qr/\Anamehashtemplate\z/,
+                                                            qr/\Anamepart\z/,
+                                                            qr/\Atransliteration\z/,
+                                                            qr/\Atranslit\z/,
                                                             qr/\Apresort\z/,
                                                             qr/\Aoptionscope\z/,
                                                             qr/\Asortingnamekeytemplate\z/,
@@ -568,10 +591,14 @@ sub _config_file_set {
       }
     }
     # mildly complex options - nosort/collate_options
-    elsif (lc($k) eq 'nosort' or
-           lc($k) eq 'noinit' or
-           lc($k) eq 'nolabel' ) {
+    elsif (lc($k) eq 'nosort') {
       Biber::Config->setconfigfileoption($k, $v->{option});
+    }
+    # noinit, nolabel and nolabelwidthcount are in ForceArray, so $v is an array
+    elsif (lc($k) eq 'noinit' or
+           lc($k) eq 'nolabel' or
+           lc($k) eq 'nolabelwidthcount') {
+      Biber::Config->setconfigfileoption($k, $v->[0]{option});
     }
     # rather complex options
     elsif (lc($k) eq 'collate_options') {
@@ -649,6 +676,8 @@ sub _config_file_set {
     }
     elsif (lc($k) eq 'datamodel') {# This is a biblatex option
       Biber::Config->addtoblxoption(0, 'datamodel', $v);
+      # Also kept separately, as parse_ctrlfile() replaces the datamodel option
+      push $CONFIG->{configfile_datamodels}->@*, $v;
     }
     elsif (exists($v->{content})) { # simple option
       Biber::Config->setconfigfileoption($k, $v->{content});
@@ -673,7 +702,7 @@ It returns the first file found among:
 
 =item * C<$HOME/Library/biber/biber.conf> (Mac OSX only)
 
-=item * C<$ENV{APPDATA}/biber.conf> (Windows only)
+=item * C<$ENV{APPDATA}/biber/biber.conf> (Windows only)
 
 =item * the output of C<kpsewhich biber.conf> (if available on the system).
 
@@ -1032,6 +1061,17 @@ sub isexplicitoption {
 #################################
 
 
+=head2 get_configfile_datamodels
+
+    Get the datamodels from the config files, which add to or modify the
+    datamodel from the .bcf
+
+=cut
+
+sub get_configfile_datamodels {
+  return $CONFIG->{configfile_datamodels} // [];
+}
+
 =head2 addtoblxoption
 
     Add to an array global biblatex option
@@ -1179,7 +1219,7 @@ sub get_mslang {
 sub set_inheritance {
   shift; # class method so don't care about class name
   my ($type, $source, $target) = @_;
-  push $CONFIG->{state}{$type}->@*, {s => $source, t => $target};
+  $CONFIG->{state}{$type}{$source}{$target} = 1;
   return;
 }
 
@@ -1194,7 +1234,7 @@ sub set_inheritance {
 sub get_inheritance {
   shift; # class method so don't care about class name
   my ($type, $source, $target) = @_;
-  return first {$_->{s} eq $source and $_->{t} eq $target} $CONFIG->{state}{$type}->@*;
+  return $CONFIG->{state}{$type}{$source}{$target};
 }
 
 =head2 is_inheritance_path
@@ -1202,24 +1242,24 @@ sub get_inheritance {
   Checks for an inheritance path from entry $e1 to $e2
   Can be used for crossrefs and xdata
 
-[
-             {s => 'A',
-              t => 'B'},
-             {s => 'A',
-              t => 'E'},
-             {s => 'B',
-              t => 'C'},
-             {s => 'C',
-              t => 'D'}
-];
+{
+  A => {B => 1, E => 1},
+  B => {C => 1},
+  C => {D => 1}
+}
 
 =cut
 
 sub is_inheritance_path {
   my ($self, $type, $e1, $e2) = @_;
-  foreach my $dps (grep {$_->{s} eq $e1} $CONFIG->{state}{$type}->@*) {
-    return 1 if $dps->{t} eq $e2;
-    return 1 if is_inheritance_path($self, $type, $dps->{t}, $e2);
+  my $edges = $CONFIG->{state}{$type};
+  my %seen = ($e1 => 1);
+  my @todo = ($e1);
+  while (defined(my $s = shift @todo)) {
+    foreach my $t (keys(($edges->{$s} // {})->%*)) {
+      return 1 if $t eq $e2;
+      push @todo, $t unless $seen{$t}++;
+    }
   }
   return 0;
 }
@@ -1313,7 +1353,7 @@ sub reset_keyorder {
 
 sub get_crossrefkeys {
   shift; # class method so don't care about class name
-  return [ keys $CONFIG->{state}{crossrefkeys}->%* ];
+  return [ sort keys $CONFIG->{state}{crossrefkeys}->%* ];
 }
 
 =head1 xrefkeys
@@ -1326,7 +1366,7 @@ sub get_crossrefkeys {
 
 sub get_xrefkeys {
   shift; # class method so don't care about class name
-  return [ keys $CONFIG->{state}{xrefkeys}->%* ];
+  return [ sort keys $CONFIG->{state}{xrefkeys}->%* ];
 }
 
 =head2 get_crossrefkey
@@ -1438,7 +1478,7 @@ L<https://github.com/plk/biber/issues>.
 
 =head1 COPYRIGHT & LICENSE
 
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

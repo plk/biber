@@ -65,7 +65,9 @@ sub entry {
 
 sub entries {
   my $self = shift;
-  return values $self->%*;
+  # In key order, so that processing (and its warnings and errors) doesn't
+  # change between runs
+  return map {$self->{$_}} sort keys $self->%*;
 }
 
 
@@ -129,7 +131,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

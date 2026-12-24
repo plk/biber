@@ -13,6 +13,8 @@ use Scalar::Util qw (blessed looks_like_number);
 use Unicode::UCD qw(num);
 
 our @EXPORT = qw{
+                  %ALLOWEDTYPES
+                  %ALLOWEDDATATYPES
                   $CONFIG_DEFAULT_BIBER
                   $CONFIG_CSV_PARSER
                   $BIBER_CONF_NAME
@@ -42,6 +44,7 @@ our @EXPORT = qw{
                   %RSTRINGS
                   %USEDSTRINGS
                   %YEARDIVISIONS
+                  %XML_PARSER_SAFE
               };
 
 # Version of biblatex control file which this release expects. Matched against version
@@ -49,6 +52,15 @@ our @EXPORT = qw{
 our $BCF_VERSION = '4.0';
 # Format version of the .bbl. Used when writing the .bbl
 our $BBL_VERSION = '4.0';
+
+# Options for parsing XML which may come from documents (datasources, the
+# .bcf). Never load external DTDs or entities or access the network, as
+# XML::LibXML did by default before 2.0202, so that a crafted file cannot
+# read local files or make network requests. These are the defaults
+# in current XML::LibXML, so this changes nothing for valid input
+our %XML_PARSER_SAFE = (no_network      => 1,
+                        load_ext_dtd    => 0,
+                        expand_entities => 0);
 
 # Global flags needed for sorting
 our $BIBER_SORT_FINAL;
@@ -178,7 +190,7 @@ our %DM_DATATYPES = (
                        }
 
                        my $isbn = Business::ISBN->new($v);
-                       if (not $isbn) {
+                       unless ($isbn and $isbn->is_valid == Business::ISBN::GOOD_ISBN()) {
                          return 0;
                        }
                        return 1;
@@ -187,7 +199,7 @@ our %DM_DATATYPES = (
                        my $v = shift;
                        require Business::ISSN;
 
-                       my $issn = Business::ISSN->new($_);
+                       my $issn = Business::ISSN->new($v);
                        unless ($issn and $issn->is_valid) {
                          return 0;
                        }
@@ -196,8 +208,8 @@ our %DM_DATATYPES = (
                      ismn => sub {
                        my $v = shift;
                        require Business::ISMN;
-                       my $ismn = Business::ISMN->new($_);
-                       unless ($ismn and $ismn->is_valid) {
+                       my $ismn = Business::ISMN->new($v);
+                       unless ($ismn and $ismn->is_valid == Business::ISMN::GOOD_ISMN()) {
                          return 0;
                        }
                        return 1;
@@ -238,6 +250,7 @@ our $CONFIG_DEFAULT_BIBER = {
   graph                                       => { content => 0 },
   debug                                       => { content => 0 },
   dieondatamodel                              => { content => 0 },
+  dieonwarning                                => { content => 0 },
   decodecharsset                              => { content => 'base' },
   fixinits                                    => { content => 0 },
   glob_datasources                            => { content => 0 },
@@ -309,9 +322,18 @@ our $CONFIG_DEFAULT_BIBER = {
   xdatamarker                                 => { content => 'xdata' },
   xdatasep                                    => { content => '-' },
   xnamesep                                    => { content => '=' },
-  xsvsep                                      => { content => q/\s*,\s*/ },
-  UFORM                                       => { content => 'NFC' }
+  xsvsep                                      => { content => q/\s*,\s*/ }
 };
+
+# Used to restrict evals on requires
+our %ALLOWEDTYPES = (
+                     file => 1
+                    );
+
+our %ALLOWEDDATATYPES = (
+                         bibtex     => 1,
+                         biblatexml => 1
+                        );
 
 # Set up some re-usable CSV parsers here for efficiency reasons
 our $CONFIG_CSV_PARSER = Text::CSV->new ( { binary           => 1,
@@ -405,6 +427,7 @@ our %LOCALE_MAP = (
                    'francais'        => 'fr-fr',
                    'french'          => 'fr-fr',
                    'frenchle'        => 'fr-fr',
+                   'frisian'         => 'fy-nl',
                    'friulan'         => 'fur-it',
                    'galician'        => 'gl-es',
                    'german'          => 'de',
@@ -473,12 +496,13 @@ our %LOCALE_MAP = (
                    'turkmen'         => 'tk-tm',
                    'ukrainian'       => 'uk-ua',
                    'urdu'            => 'ur-in',
-                   'ukenglish'       => 'en-uk',
+                   'ukenglish'       => 'en-gb',
                    'uppersorbian'    => 'hsb-de',
                    'usenglish'       => 'en-us',
                    'usorbian'        => 'hsb-de',
                    'vietnamese'      => 'vi-vn',
                    'welsh'           => 'cy-gb',
+                   'westernfrisian'  => 'fy-nl',
                   );
 
 our %LOCALE_MAP_R = (
@@ -528,8 +552,6 @@ our %LOCALE_MAP_R = (
                      'en-UK'      => 'UKenglish',
                      'en-GB'      => 'british',
                      'en-NZ'      => 'newzealand',
-                     'en-US'      => 'USenglish',
-                     'en-US'      => 'american',
                      'en-US'      => 'english',
                      'eo'         => 'esperanto',
                      'eo-001'     => 'esperanto',
@@ -544,11 +566,12 @@ our %LOCALE_MAP_R = (
                      'fi'         => 'finnish',
                      'fi-FI'      => 'finnish',
                      'fr'         => 'french',
-                     'fr-CA'      => 'acadian',
                      'fr-CA'      => 'canadien',
                      'fr-FR'      => 'french',
                      'fur'        => 'friulan',
                      'fur-IT'     => 'friulan',
+                     'fy'         => 'westernfrisian',
+                     'fy-NL'      => 'westernfrisian',
                      'ga'         => 'irish',
                      'ga-IE'      => 'irish',
                      'gd'         => 'scottish',
@@ -625,8 +648,8 @@ our %LOCALE_MAP_R = (
                      'sq'         => 'albanian',
                      'sq-AL'      => 'albanian',
                      'sr'         => 'serbian',
-                     'sr-Cyrl'    => 'serbian',
-                     'sr-Latn'    => 'latin',
+                     'sr-Cyrl'    => 'serbianc',
+                     'sr-Latn'    => 'serbian',
                      'sv'         => 'swedish',
                      'sv-SE'      => 'swedish',
                      'syc'        => 'syriac',
@@ -682,7 +705,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

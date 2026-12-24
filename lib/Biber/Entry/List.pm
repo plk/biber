@@ -2,6 +2,7 @@ package Biber::Entry::List;
 use v5.24;
 use strict;
 use warnings;
+use Storable qw( dclone );
 use parent qw(Class::Accessor);
 __PACKAGE__->follow_best_practice;
 
@@ -39,6 +40,18 @@ sub new {
   }
 }
 
+
+=head2 clone
+
+    Copy a Biber::Entry::List object so that changes to the copy do not affect
+    the original, which may be shared with other entries
+
+=cut
+
+sub clone {
+  my $self = shift;
+  return dclone($self);
+}
 
 =head2 notnull
 

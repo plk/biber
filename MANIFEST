@@ -12,6 +12,7 @@ data/texmap.xsl
 doc/biber.tex
 lib/Biber/Annotation.pm
 lib/Biber/Config.pm
+lib/Biber/CodePage.pm
 lib/Biber/Constants.pm
 lib/Biber/Date/Format.pm
 lib/Biber/DataModel.pm
@@ -59,12 +60,14 @@ t/extratitleyear.t
 t/extradate.t
 t/full-bbl.t
 t/full-bibtex.t
+t/labelalpha-cache.t
 t/labelalpha.t
 t/labelalphaname.t
 t/labelname.t
 t/langtags.t
 t/maps.t
 t/multiscript.t
+t/nameparts.t
 t/names.t
 t/names_x.t
 t/options.t
@@ -84,6 +87,8 @@ t/datalists.t
 t/sort-order.t
 t/sort-names.t
 t/sort-uc.t
+t/sort-types.t
+t/tbt-errors.t
 t/tool.t
 t/tool-bltxml.t
 t/tool-bltxml-inout.t
@@ -94,6 +99,7 @@ t/uniqueness.t
 t/uniqueness-nameparts.t
 t/utils.t
 t/xdata.t
+t/xml-external.t
 t/tdata/annotations.bib
 t/tdata/annotations.bcf
 t/tdata/basic-misc.bcf
@@ -137,6 +143,8 @@ t/tdata/full-bbl.bbl
 t/tdata/full-bbl.bcf
 t/tdata/full-bbl.bib
 t/tdata/general.bcf
+t/tdata/labelalpha-cache.bcf
+t/tdata/labelalpha-cache.bib
 t/tdata/labelalpha.bcf
 t/tdata/labelalpha.bib
 t/tdata/labelalphaname.bcf
@@ -146,6 +154,8 @@ t/tdata/maps.bib
 t/tdata/multiscript.bcf
 t/tdata/multiscript.bib
 t/tdata/multiscript.bltxml
+t/tdata/nameparts.bcf
+t/tdata/nameparts.bib
 t/tdata/names.bcf
 t/tdata/names_x.bcf
 t/tdata/names.bib
@@ -174,6 +184,8 @@ t/tdata/sort.bib
 t/tdata/sort-case.bcf
 t/tdata/sort-case.bib
 t/tdata/sort-complex.bcf
+t/tdata/tbt-errors.bcf
+t/tdata/tbt-errors.bib
 t/tdata/translit.bib
 t/tdata/translit.bcf
 t/tdata/datalists.bcf
@@ -185,6 +197,8 @@ t/tdata/sort-names.bcf
 t/tdata/sort-names.bib
 t/tdata/sort-uc.bcf
 t/tdata/sort-uc.bib
+t/tdata/sort-types.bcf
+t/tdata/sort-types.bib
 t/tdata/tool.bib
 t/tdata/truncation.bcf
 t/tdata/truncation.bib
@@ -207,6 +221,12 @@ t/tdata/uniqueness-nameparts.bib
 t/tdata/xdata.bcf
 t/tdata/xdata.bib
 t/tdata/xdata.bltxml
+t/tdata/xml-external-dtd.bltxml
+t/tdata/xml-external-entity.bltxml
+t/tdata/xml-external-secret.txt
+t/tdata/xml-external.dtd
+testfiles/Unicode-tests-preserved-NF.zip
+testfiles/testCP.pl
 testfiles/test.bcf
 testfiles/test.bib
 testfiles/test.tex

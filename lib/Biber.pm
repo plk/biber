@@ -6,10 +6,12 @@ use parent qw(Class::Accessor Biber::Internals);
 
 use constant {
   EXIT_OK => 0,
+  EXIT_WARNING => 1,
   EXIT_ERROR => 2
 };
 
 use Biber::Config;
+use Biber::CodePage qw( :DEFAULT );
 use Biber::DataLists;
 use Biber::DataList;
 use Biber::DataModel;
@@ -35,7 +37,7 @@ use File::Slurper;
 use File::Spec;
 use File::Temp;
 use IO::File;
-use List::AllUtils qw( first uniq max first_index );
+use List::AllUtils qw( first uniq min max first_index );
 use Log::Log4perl qw( :no_extra_logdie_message );
 use POSIX qw( locale_h ); # for lc()
 use Scalar::Util qw(looks_like_number);
@@ -85,11 +87,11 @@ sub new {
                                         CLEANUP => (Biber::Config->getoption('noremove_tmp_dir') ? 0 : 1));
   $self->{TEMPDIRNAME} = $self->{TEMPDIR}->dirname;
 
+  $MASTER = $self;
+
   # Initialise recoding schemes
   Biber::LaTeX::Recode->init_sets(Biber::Config->getoption('decodecharsset'),
                                   Biber::Config->getoption('output_safecharsset'));
-
-  $MASTER = $self;
 
   # Validate if asked to.
   # This has to be here, after config file is read and options
@@ -135,6 +137,12 @@ sub display_end {
   if ($self->{errors}) {
     $logger->info('ERRORS: ' . $self->{errors});
     exit EXIT_ERROR;
+  }
+  # With --dieonwarning, any warning is a failure (once everything is done)
+  if ($self->{warnings} and $self->{warnings}->@* and
+      Biber::Config->getoption('dieonwarning')) {
+    $logger->error('Exiting with failure status because of warnings (--dieonwarning)');
+    exit EXIT_WARNING;
   }
 }
 
@@ -280,6 +288,7 @@ sub get_current_section {
 
 sub tool_mode_setup {
   my $self = shift;
+  normalise_utf8();
   my $bib_sections = new Biber::Sections;
   # There are no sections in tool mode so create a pseudo-section
   my $bib_section = new Biber::Section('number' => 99999);
@@ -344,10 +353,15 @@ sub tool_mode_setup {
 sub parse_ctrlfile {
   my ($self, $ctrl_file) = @_;
 
-  my $ctrl_file_path = locate_data_file($ctrl_file);
+  my $ctrl_file_path = locate_data_file($ctrl_file, 1);
   Biber::Config->set_ctrlfile_path($ctrl_file_path);
 
-  biber_error("Cannot find control file '$ctrl_file'! - Did latex run successfully on your .tex file before you ran biber?") unless ($ctrl_file_path and check_exists($ctrl_file_path));
+  # Fatal even with --nodieonerror: there is nothing to do without a control file
+  unless ($ctrl_file_path and check_exists($ctrl_file_path)) {
+    biber_error("Cannot find control file '$ctrl_file'! - Did latex run successfully on your .tex file before you ran biber?", 1);
+    $self->display_end;
+    exit EXIT_ERROR;
+  }
 
   # Early check to make sure .bcf is well-formed. If not, this means that the last biblatex run
   # exited prematurely while writing the .bcf. This results is problems for latexmk. So, if the
@@ -365,7 +379,7 @@ sub parse_ctrlfile {
   }
 
   $checkbuf = NFD($checkbuf);# Unicode NFD boundary
-  unless (eval "XML::LibXML->load_xml(string => \$checkbuf)") {
+  unless (eval {XML::LibXML->load_xml(string => $checkbuf, %XML_PARSER_SAFE)}) {
     my $output = $self->get_output_obj->get_output_target_file;
     unlink($output) unless $output eq '-';# ignore deletion of STDOUT marker
     biber_error("$ctrl_file_path is malformed, last biblatex run probably failed. Deleted $output");
@@ -408,7 +422,7 @@ sub parse_ctrlfile {
       goto LOADCF;
     }
 
-    my $CF = XML::LibXML->load_xml(location => $ctrl_file_path);
+    my $CF = XML::LibXML->load_xml(location => $ctrl_file_path, %XML_PARSER_SAFE);
     my $stylesheet = $xslt->parse_stylesheet($CFstyle);
     my $CFhtml = $stylesheet->transform($CF);
     $stylesheet->output_file($CFhtml, $ctrl_file_path . '.html');
@@ -419,8 +433,13 @@ sub parse_ctrlfile {
  LOADCF:
   $logger->info("Reading '$ctrl_file_path'");
   my $buf = slurp_switchr($ctrl_file_path)->$*;
-  $buf = NFD($buf);# Unicode NFD boundary
-
+  # Unicode NFD boundary, but not for filenames - leave these in OS form
+  # Use negative 3rd argument to split.  Then null strings at end are retained,
+  # and join puts them together
+  $buf = join("\n",
+              map {m/<bcf:datasource.+>([^<]+)/ ? $_ : NFD($_)}
+              split(/\R/, $buf, -1)
+      );
   # Read control file
   require XML::LibXML::Simple;
 
@@ -622,14 +641,11 @@ sub parse_ctrlfile {
         unshift($configmaps->{map}->@*, map {$_->{map}->@*} @docmaps);
       }
 
-      # Merge the driver/style maps with the user maps from the config file
-      if (my @m = grep {$_->{level} eq 'driver' or
-                        $_->{level} eq 'style'} $bcfxml->{sourcemap}{maps}->@* ) {
-        Biber::Config->setoption('sourcemap', [$usms->@*, @m]);
-      }
-      else { # no driver defaults, just override the config file user map settings
-        Biber::Config->setoption('sourcemap', $bcfxml->{sourcemap}{maps});
-      }
+      # Merge the driver/style maps (if any) with the user maps from the config
+      # file, which now include the document's user maps
+      my @m = grep {$_->{level} eq 'driver' or
+                    $_->{level} eq 'style'} $bcfxml->{sourcemap}{maps}->@*;
+      Biber::Config->setoption('sourcemap', [$usms->@*, @m]);
     }
     else { # just write the option as there are no config file settings at all
       Biber::Config->setoption('sourcemap', $bcfxml->{sourcemap}{maps});
@@ -865,6 +881,10 @@ sub parse_ctrlfile {
   # Because in tests, parse_ctrlfile() is called several times so we need to sanitise this here
   Biber::Config->setblxoption(undef, 'datamodel', []);
   Biber::Config->addtoblxoption(undef, 'datamodel', $bcfxml->{datamodel});
+  # A datamodel in the config file adds to or modifies the one from the .bcf
+  foreach my $cdm (Biber::Config->get_configfile_datamodels->@*) {
+    Biber::Config->addtoblxoption(undef, 'datamodel', $cdm);
+  }
 
   # SECTIONS
   # This is also where we set data files as these are associated with a bib section
@@ -888,6 +908,7 @@ sub parse_ctrlfile {
   # Be friendly to latexmk etc.
   unless (%bibdatasources) {
     biber_warn("No data sources defined!");
+    $self->display_end;
     exit EXIT_OK;
   }
 
@@ -946,11 +967,13 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
           $bib_section->set_allkeys_nocite(1);
         }
         $key_flag = 1; # There is at least one key, used for error reporting below
+        $bib_section->incr_seenkey($key); # increment cited key counter
       }
       elsif (not $bib_section->get_seenkey($key)) {
         # Dynamic set definition
         # Save dynamic key -> member keys mapping for set entry auto creation later
         # We still need to find these even if allkeys is set
+        # Don't increment cited key counter as this is not a cite
         if (exists($keyc->{type}) and $keyc->{type} eq 'set') {
           $bib_section->set_dynamic_set($key, split /\s*,\s*/, $keyc->{members});
           push @keys, $key;
@@ -973,9 +996,9 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
           }
           push @keys, $key;
           $key_flag = 1; # There is at least one key, used for error reporting below
+          $bib_section->incr_seenkey($key); # increment cited key counter
         }
       }
-      $bib_section->incr_seenkey($key); # always increment
     }
 
     # Get citecounts if present
@@ -1021,15 +1044,16 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
     my $lname = $list->{name};
 
     my $lsection = $list->{section}[0]; # because "section" needs to be a list elsewhere in XML
-    if ($datalists->get_list(section                    => $lsection,
-                             name                       => $lname,
-                             type                       => $ltype,
-                             sortingtemplatename        => $lstn,
-                             sortingnamekeytemplatename => $lsnksn,
-                             labelprefix                => $lpn,
-                             uniquenametemplatename     => $luntn,
-                             labelalphanametemplatename => $llantn,
-                             namehashtemplatename       => $lnhtn)) {
+    # (get_list takes positional arguments; this needs the attribute search)
+    if ($datalists->get_lists_by_attrs(section                    => $lsection,
+                                       name                       => $lname,
+                                       type                       => $ltype,
+                                       sortingtemplatename        => $lstn,
+                                       sortingnamekeytemplatename => $lsnksn,
+                                       labelprefix                => $lpn,
+                                       uniquenametemplatename     => $luntn,
+                                       labelalphanametemplatename => $llantn,
+                                       namehashtemplatename       => $lnhtn)) {
       if ($logger->is_debug()) {# performance tune
         $logger->debug("Section datalist '$lname' of type '$ltype' with sortingtemplate '$lstn', sortingnamekeytemplatename '$lsnksn', labelprefix '$lpn', uniquenametemplate '$luntn', labelalphanametemplate '$llantn' and namehashtemplate '$lnhtn' is repeated for section $lsection - ignoring");
       }
@@ -1044,6 +1068,9 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
                                         namehashtemplatename       => $lnhtn,
                                         labelprefix                => $lpn,
                                         name                       => $lname);
+    unless (Biber::Config->getblxoption(undef, 'sortingtemplate')->{$lstn}) {
+      biber_warn("Datalist '$lname' uses the sorting template '$lstn', which is not defined - using the global sorting template instead");
+    }
     $datalist->set_type($ltype || 'entry'); # lists are entry lists by default
     $datalist->set_name($lname || "$lstn/$lsnksn/$lpn/$luntn/$llantn/$lnhtn"); # default to ss+snkss+pn+untn+lantn+lnhtn
     foreach my $filter ($list->{filter}->@*) {
@@ -1065,7 +1092,7 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
     # Potentially, the locale could be different for the first field in the sort spec in which
     # case that might give wrong results but this is highly unlikely as it is only used to
     # determine sortinithash in DataList.pm and that only changes \bibinitsep in biblatex.
-    $datalist->set_sortinit_collator(Unicode::Collate::Locale->new(locale => Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename}->{locale}, level => 1));
+    $datalist->set_sortinit_collator(Biber::UCollate->new_sortinit(Biber::Config->getoption('sortlocale') || (Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename} // {})->{locale}));
 
     if ($logger->is_debug()) {# performance tune
       $logger->debug("Adding datalist of type '$ltype' with sortingtemplate '$lstn', sortingnamekeytemplatename '$lsnksn', labelprefix '$lpn', uniquenametemplate '$luntn', labelalphanametemplate '$llantn' and name '$lname' for section $lsection");
@@ -1100,7 +1127,7 @@ SECTION: foreach my $section ($bcfxml->{section}->@*) {
       $datalists->add_list($datalist);
       # See comment above
 
-      $datalist->set_sortinit_collator(Unicode::Collate::Locale->new(locale => Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename}->{locale}, level => 1));
+      $datalist->set_sortinit_collator(Biber::UCollate->new_sortinit(Biber::Config->getoption('sortlocale') || (Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename} // {})->{locale}));
     }
   }
 
@@ -1200,7 +1227,7 @@ sub process_setup {
       $datalist->set_section($secnum);
       $self->datalists->add_list($datalist);
       # See comment for same call in .bcf instantiation of datalists
-      $datalist->set_sortinit_collator(Unicode::Collate::Locale->new(locale => Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename}->{locale}, level => 1));
+      $datalist->set_sortinit_collator(Biber::UCollate->new_sortinit(Biber::Config->getoption('sortlocale') || (Biber::Config->getblxoption(undef, 'sortingtemplate')->{$datalist->get_sortingtemplatename} // {})->{locale}));
     }
   }
 
@@ -1420,10 +1447,19 @@ sub instantiate_dynamic {
       $logger->debug("Created dynamic set entry '$dset' in section $secnum");
     }
 
+    my $minorder = min grep {defined} map {Biber::Config->get_keyorder($secnum, $_);} @members;
+
     foreach my $m (@members) {
       # Instantiate any related entry clones we need from dynamic set members
       $section->bibentry($m)->relclone;
+
+      # Make any set have the same order as the least order of any cited set member
+      # This is needed in case a dynamic set is cited by one of its members when sorting=none
+      if ($minorder) {
+        Biber::Config->set_keyorder($secnum, $dset, $minorder);
+      }
     }
+
     # Setting dataonly options for members is handled by process_sets()
   }
 
@@ -1706,7 +1742,8 @@ sub validate_datamodel {
 
   if (Biber::Config->getoption('validate_datamodel')) {
     $logger->info("Datamodel validation starting");
-    my $dmwe = Biber::Config->getoption('dieondatamodel') ? \&biber_error : \&biber_warn;
+    # (biber_error's second argument is $nodie, so don't pass the entry to it)
+    my $dmwe = Biber::Config->getoption('dieondatamodel') ? sub {biber_error($_[0])} : \&biber_warn;
     foreach my $citekey ($section->get_citekeys) {
       my $be = $section->bibentry($citekey);
       my $bee = $be->get_field('entrytype');
@@ -1798,20 +1835,10 @@ sub process_namedis {
     my $nl = $be->get_field($lni, $lnf, $lnl);
     my $nlid = $nl->get_id;
 
-    # per-namelist uniquenametemplatename
-    if (defined($nl->get_uniquenametemplatename)) {
-      $untname = $nl->get_uniquenametemplatename;
-    }
-
-    # per-namelist uniquelist
-    if (defined($nl->get_uniquelist)) {
-      $ul = $nl->get_uniquelist;
-    }
-
-    # per-namelist uniquename
-    if (defined($nl->get_uniquename)) {
-      $un = $nl->get_uniquename;
-    }
+    # per-namelist uniquenametemplatename, uniquelist and uniquename (for this list only)
+    my $nluntname = $nl->get_uniquenametemplatename // $untname;
+    my $nlul = $nl->get_uniquelist // $ul;
+    my $nlun = $nl->get_uniquename // $un;
 
     foreach my $n ($nl->names->@*) {
       my $nid = $n->get_id;
@@ -1820,29 +1847,23 @@ sub process_namedis {
       my $namestrings = [];
       my $namedisschema = [];
 
-      # per-name uniquenametemplatename
-      if (defined($n->get_uniquenametemplatename)) {
-        $untname = $n->get_uniquenametemplatename;
-      }
+      # per-name uniquenametemplatename (for this name only)
+      my $nuntname = $n->get_uniquenametemplatename // $nluntname;
 
       # Die if no uniquenametemplate found as this results in an infinite loop
       # in the disambiguation code
-      unless (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$untname}) {
-        biber_error("No uniquenametemplate called '$untname' found, cannot continue.");
+      unless (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$nuntname}) {
+        biber_error("No uniquenametemplate called '$nuntname' found, cannot continue.");
       }
 
-      # per-name uniquename
-      if (defined($n->get_uniquename)) {
-        $un = $n->get_uniquename;
-      }
-
-      my $nameun = $un;
+      # per-name uniquename (for this name only)
+      my $nameun = $n->get_uniquename // $nlun;
 
       # First construct base part ...
       my $base = ''; # Might not be any base parts at all so make sure it's not undefined
       my $baseparts;
 
-      foreach my $np (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$untname}->@*) {
+      foreach my $np (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$nuntname}->@*) {
         next unless $np->{base};
         my $npn = $np->{namepart};
 
@@ -1869,16 +1890,17 @@ sub process_namedis {
 
       $namestring .= $base;
       push $namestrings->@*, $base;
-      push $namedisschema->@*, ['base' => $baseparts] if defined($baseparts);
+      # Always add the base level, even if empty, to keep the schema aligned with $namestrings
+      push $namedisschema->@*, ['base' => $baseparts // []];
 
       # ... then add non-base parts by incrementally adding to the last disambiguation level
-      foreach my $np (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$untname}->@*) {
+      foreach my $np (Biber::Config->getblxoption(undef, 'uniquenametemplate')->{$nuntname}->@*) {
         next if $np->{base};
         next if defined($np->{disambiguation}) and ($np->{disambiguation} eq 'none');
 
         my $npn = $np->{namepart};
 
-        my $level = $np->{disambiguation} // $UNIQUENAME_CONTEXTS{$un // 'false'};
+        my $level = $np->{disambiguation} // $UNIQUENAME_CONTEXTS{$nameun // 'false'};
         my $lastns = $namestrings->[$namestrings->$#*];
 
         if (my $p = $n->get_namepart($npn)) {
@@ -1929,7 +1951,7 @@ sub process_namedis {
       # of the list in which the name occurs. It's useful to know this where the results
       # of the sub are used
       $namedis->{$nlid}{$nid} = {nameun        => $nameun,
-                                 namelistul    => $ul,
+                                 namelistul    => $nlul,
                                  namestring    => strip_nonamestring($namestring, $nl->get_type),
                                  namestrings   => [map {strip_nonamestring($_, $nl->get_type)} $namestrings->@*],
                                  namedisschema => $namedisschema};
@@ -2148,7 +2170,7 @@ sub process_uniqueprimaryauthor {
   my $bee = $be->get_field('entrytype');
 
   if (my ($lni, $lnf, $lnl) = $be->get_labelname_info->@*) {
-    if (Biber::Config->getblxoption(undef, 'uniqueprimaryauthor', $bee, $citekey)) {
+    if (Biber::Config->getblxoption($secnum, 'uniqueprimaryauthor', $bee, $citekey)) {
       my $nl = $be->get_field($lni, $lnf, $lnl);
       if ($logger->is_trace()) {# performance tune
         $logger->trace("Creating uniqueprimaryauthor information for '$citekey'");
@@ -2173,6 +2195,22 @@ sub process_uniqueprimaryauthor {
   }
 }
 
+=head2 _labeltitle_string
+
+    The labeltitle as a string for comparisons. The labeltitle can be a name list,
+    which is represented by its full hash.
+
+=cut
+
+sub _labeltitle_string {
+  my ($self, $citekey, $dlist) = @_;
+  my $be = $self->sections->get_section($self->get_current_section)->bibentry($citekey);
+  my ($lti, $ltf, $ltl) = $be->get_labeltitle_info->@*;
+  return '' unless $lti;
+  my $lt = $be->get_field($lti, $ltf, $ltl) // return '';
+  return ref($lt) eq 'Biber::Entry::Names' ? $self->_getfullhash($citekey, $lt, $dlist) : $lt;
+}
+
 =head2 process_workuniqueness
 
     Track seen work combination for generation of singletitle, uniquetitle, uniquebaretitle and
@@ -2194,10 +2232,16 @@ sub process_workuniqueness {
   # ignore settings from inheritance data?
   my $ignore = Biber::Config->get_uniq_ignore($citekey);
 
+  # Entries not in the bibliography (skipbib in any form, dataonly, set members)
+  # don't take part in work uniqueness
+  if (Biber::Config->getblxoption($secnum, 'skipbib', undef, $citekey)) {
+    return;
+  }
+
   # singletitle
   # Don't generate information for entries with no labelname or labeltitle
   # Use fullhash as this is not a test of uniqueness of only visible information
-  if ($lni and Biber::Config->getblxoption(undef, 'singletitle', $bee, $citekey)) {
+  if ($lni and Biber::Config->getblxoption($secnum, 'singletitle', $bee, $citekey)) {
     $identifier = $self->_getfullhash($citekey, $be->get_field($lni, $lnf, $lnl), $dlist);
 
     # Skip due to ignore settings?
@@ -2214,8 +2258,8 @@ sub process_workuniqueness {
 
   # uniquetitle
   # Don't generate information for entries with no labeltitle
-  if ($lti and Biber::Config->getblxoption(undef, 'uniquetitle', $bee, $citekey)) {
-    $identifier = $be->get_field($lti, $ltf, $ltl);
+  if ($lti and Biber::Config->getblxoption($secnum, 'uniquetitle', $bee, $citekey)) {
+    $identifier = $self->_labeltitle_string($citekey, $dlist);
 
     # Skip due to ignore settings?
     unless (first {fc($lti) eq fc($_)} $ignore->{uniquetitle}->@*) {
@@ -2226,8 +2270,8 @@ sub process_workuniqueness {
 
   # uniquebaretitle
   # Don't generate information for entries with no labeltitle and with labelname
-  if ($lti and not $lni and Biber::Config->getblxoption(undef, 'uniquebaretitle', $bee, $citekey)) {
-    $identifier = $be->get_field($lti, $ltf, $ltl);
+  if ($lti and not $lni and Biber::Config->getblxoption($secnum, 'uniquebaretitle', $bee, $citekey)) {
+    $identifier = $self->_labeltitle_string($citekey, $dlist);
 
     # Skip due to ignore settings?
     unless (first {fc($lti) eq fc($_)} $ignore->{uniquebaretitle}->@*) {
@@ -2239,8 +2283,8 @@ sub process_workuniqueness {
   # uniquework
   # Don't generate information for entries with no labelname and labeltitle
   # Should use fullhash this is not a test of uniqueness of only visible information
-  if ($lni and $lti and Biber::Config->getblxoption(undef, 'uniquework', $bee, $citekey)) {
-    $identifier = $self->_getfullhash($citekey, $be->get_field($lni, $lnf, $lnl), $dlist) . $be->get_field($lti, $ltf, $ltl);
+  if ($lni and $lti and Biber::Config->getblxoption($secnum, 'uniquework', $bee, $citekey)) {
+    $identifier = $self->_getfullhash($citekey, $be->get_field($lni, $lnf, $lnl), $dlist) . $self->_labeltitle_string($citekey, $dlist);
 
     # Skip due to ignore settings?
     unless (first {fc($lni) eq fc($_)} $ignore->{uniquework}->@* and
@@ -2401,8 +2445,7 @@ sub process_extratitle {
       $namehash = $self->_getnamehash_u($citekey, $be->get_field($lni, $lnf, $lnl), $dlist);
     }
 
-    my ($lti, $ltf, $ltl) = $be->get_labeltitle_info->@*;
-    my $title_string = $be->get_field($lti, $ltf, $ltl) // '';
+    my $title_string = $self->_labeltitle_string($citekey, $dlist);
 
     my $nametitle_string = "$namehash,$title_string";
     if ($logger->is_trace()) {# performance tune
@@ -2449,8 +2492,7 @@ sub process_extratitleyear {
       $logger->trace("Creating extratitleyear information for '$citekey'");
     }
 
-    my ($lti, $ltf, $ltl) = $be->get_labeltitle_info->@*;
-    my $title_string = $be->get_field($lti, $ltf, $ltl) // '';
+    my $title_string = $self->_labeltitle_string($citekey, $dlist);
 
     # Takes into account the labelyear which can be a range
     my $year_string = $be->get_field('labelyear') || $be->get_field('year') || '';
@@ -3174,10 +3216,12 @@ sub process_lists {
       }
 
       # Now add set members of sets which have not been filtered out
-      my @sets = grep {$section->bibentry($_)->get_field('entrytype') eq 'set'} $flist->@*;
+      my %sets = map {$_ => 1} grep {$section->bibentry($_)->get_field('entrytype') eq 'set'} $flist->@*;
       foreach my $k ($list->get_keys->@*) {
         my $be = $section->bibentry($k);
-        if (first {$be->get_field('entryset')} @sets) {
+        next if $be->get_field('entrytype') eq 'set'; # sets are filtered like other entries
+        my $es = $be->get_field('entryset');
+        if ($es and grep {$sets{$_}} $es->get_items->@*) {
           push $flist->@*, $k;
         }
       }
@@ -3340,7 +3384,6 @@ sub generate_sortdataschema {
   $list->set_sortingtemplate($schema); # link the sort schema into the list
 
   foreach my $sort ($schema->{spec}->@*) {
-    # Assume here that every item in a sorting spec section is the same datatype
     # See header for data structure
     my $direction = '';
     while (my ($sopt, $val) = each $sort->[0]->%*) {
@@ -3350,9 +3393,18 @@ sub generate_sortdataschema {
         }
       }
     }
-    my $spec = $dm->{sortdataschema}->([keys $sort->[1]->%*]->[0]);
+    # The items are fallbacks for each other, so they need not all have the type of the
+    # first one. A numeric column with other items which are not numeric fields or numeric
+    # literals gets a second, string, key which sorts the values which are not numbers.
+    my @items = $sort->@[1..$sort->$#*];
+    my $spec = $dm->{sortdataschema}->([keys $items[0]->%*]->[0]);
+    my $mixed = ($spec eq 'int' and
+                 grep {my ($name, $attrs) = $_->%*;
+                       $attrs->{literal} ? not looks_like_number($name)
+                                         : $dm->{sortdataschema}->($name) ne 'int'} @items[1..$#items]);
     push $ds->@*, {spec  => "$direction$spec",
-                   $spec => 1}; # Speed shortcut for sortkey extraction sub
+                   $spec => 1, # Speed shortcut for sortkey extraction sub
+                   ($mixed ? (strspec => "${direction}str") : ())};
 
   }
   $list->set_sortdataschema($ds);
@@ -3558,12 +3610,10 @@ sub create_uniquename_info {
     foreach my $n ($names->@*) {
       my $nid = $n->get_id;
 
-      # Per-name uniquename
-      if (defined($n->get_uniquename)) {
-        $un = $n->get_uniquename;
-      }
+      # Per-name uniquename (for this name only)
+      my $nun = $n->get_uniquename // $un;
 
-      next MAIN if $un eq 'false';
+      next if $nun eq 'false';
 
       # We need to track two types of uniquename disambiguation here:
       #
@@ -3583,14 +3633,14 @@ sub create_uniquename_info {
       # Uniquelist is not set, a name list is longer than the maxcitenames truncation
       #   and the name appears before the mincitenames truncation
 
-      if ($un eq 'allinit' or $un eq 'allfull' or $un eq 'minyearinit' or $un eq 'minyearfull' or
+      if ($nun eq 'allinit' or $nun eq 'allfull' or $nun eq 'minyearinit' or $nun eq 'minyearfull' or
           ($ul and $n->get_index <= $ul) or
           $morenames or
           $num_names <= $maxcn or
           $n->get_index <= $mincn) { # implicitly, $num_names > $maxcn here
 
         $truncnames{$nid} = 1;
-        if ($un eq 'mininit' or $un eq 'minfull' or $un eq 'minyearinit' or $un eq 'minyearfull') {
+        if ($nun eq 'mininit' or $nun eq 'minfull' or $nun eq 'minyearinit' or $nun eq 'minyearfull') {
           push @basenames, $dlist->get_basenamestring($nlid, $nid);
           push @allnames, $dlist->get_namestring($nlid, $nid);
         }
@@ -3601,7 +3651,7 @@ sub create_uniquename_info {
     # and non-basename is all names in the namelist, not just the current name
     my $min_basename;
     my $min_namestring;
-    if ($un eq 'mininit' or $un eq 'minfull' or $un eq 'minyearinit' or $un eq 'minyearfull') {
+    if (@basenames) {
       $min_basename = join("\x{10FFFD}", @basenames);
       $min_namestring = join("\x{10FFFD}", @allnames);
       if ($#basenames + 1 < $num_names or $morenames) {
@@ -3618,17 +3668,22 @@ sub create_uniquename_info {
       my $namedisamiguationscope;
       my $nskey;
 
+      # Per-name uniquename (for this name only)
+      my $nun = $n->get_uniquename // $un;
+
+      next if $nun eq 'false';
+
       # Disambiguation scope and key depend on the uniquename setting
-      if ($un eq 'init' or $un eq 'full' or $un eq 'allinit' or $un eq 'allfull') {
+      if ($nun eq 'init' or $nun eq 'full' or $nun eq 'allinit' or $nun eq 'allfull') {
         $namedisamiguationscope = 'global';
         $nskey = join("\x{10FFFD}", $namestrings->@*);
       }
-      elsif ($un eq 'mininit' or $un eq 'minfull') {
+      elsif ($nun eq 'mininit' or $nun eq 'minfull') {
         $namedisamiguationscope = $min_basename;
         $nskey = $min_namestring;
         $dlist->set_unmininfo($nlid, $nid, $min_basename);
       }
-      elsif ($un eq 'minyearinit' or $un eq 'minyearfull') {
+      elsif ($nun eq 'minyearinit' or $nun eq 'minyearfull') {
         my $lyear = $be->get_field('labelyear') // '';
         $namedisamiguationscope = $min_basename . $lyear;
         $nskey = $min_namestring . $lyear;
@@ -3715,14 +3770,12 @@ MAIN:  foreach my $citekey ( $section->get_citekeys ) {
     foreach my $n ($names->@*) {
       my $nid = $n->get_id;
 
-      # Per-name uniquename
-      if (defined($n->get_uniquename)) {
-        $un = $n->get_uniquename;
-      }
+      # Per-name uniquename (for this name only)
+      my $nun = $n->get_uniquename // $un;
 
-      next MAIN if $un eq 'false';
+      next if $nun eq 'false';
 
-      if ($un eq 'allinit' or $un eq 'allfull' or
+      if ($nun eq 'allinit' or $nun eq 'allfull' or
           ($ul and $n->get_index <= $ul) or
           $morenames or
           $num_names <= $maxcn or
@@ -3742,7 +3795,12 @@ MAIN:  foreach my $citekey ( $section->get_citekeys ) {
       my $namedisschema = $dlist->get_namedisschema($nlid, $nid);
       my $namescope = 'global'; # default
 
-      if ($un eq 'mininit' or $un eq 'minfull' or $un eq 'minyearinit' or $un eq 'minyearfull') {
+      # Per-name uniquename (for this name only)
+      my $nun = $n->get_uniquename // $un;
+
+      next if $nun eq 'false';
+
+      if ($nun eq 'mininit' or $nun eq 'minfull' or $nun eq 'minyearinit' or $nun eq 'minyearfull') {
         $namescope = $dlist->get_unmininfo($nlid, $nid);
       }
 
@@ -3875,12 +3933,8 @@ sub create_uniquelist_info {
     # one count. We therefore need to distinguish counts which are of the final, complete
     # list of names. If there is more than one count for these, (meaning that there are
     # two or more identical name lists), we don't expand them at all as there is no point.
-    $dlist->add_uniquelistcount_final($namelist);
-
-    # uniquelist=minyear needs tracking only of namelists in same labelyear
-    if ($ul eq 'minyear') {
-      $dlist->add_uniquelistcount_final($namelist, $labelyear);
-    }
+    # uniquelist=minyear also needs tracking of namelists in the same labelyear
+    $dlist->add_uniquelistcount_final($namelist, $ul eq 'minyear' ? $labelyear : undef);
 
     # Add count for uniquelist=minyear
     unless (Compare($ulminyear_namelist, [])) {
@@ -4140,7 +4194,7 @@ sub generate_singletitle {
   my $be = $bibentries->entry($citekey);
   my $bee = $be->get_field('entrytype');
 
-  if (Biber::Config->getblxoption(undef, 'singletitle', $bee, $citekey)) {
+  if (Biber::Config->getblxoption($secnum, 'singletitle', $bee, $citekey)) {
     my $sn = $dlist->get_entryfield($citekey, 'seenname');
     if (defined($sn) and $dlist->get_seenname($sn) < 2 ) {
       $dlist->set_entryfield($citekey, 'singletitle', 1);
@@ -4164,7 +4218,7 @@ sub generate_uniquetitle {
   my $be = $bibentries->entry($citekey);
   my $bee = $be->get_field('entrytype');
 
-  if (Biber::Config->getblxoption(undef, 'uniquetitle', $bee, $citekey)) {
+  if (Biber::Config->getblxoption($secnum, 'uniquetitle', $bee, $citekey)) {
     my $ut = $dlist->get_entryfield($citekey, 'seentitle');
     if (defined($ut) and $dlist->get_seentitle($ut) < 2 ) {
       $dlist->set_entryfield($citekey, 'uniquetitle', 1);
@@ -4188,7 +4242,7 @@ sub generate_uniquebaretitle {
   my $be = $bibentries->entry($citekey);
   my $bee = $be->get_field('entrytype');
 
-  if (Biber::Config->getblxoption(undef, 'uniquebaretitle', $bee, $citekey)) {
+  if (Biber::Config->getblxoption($secnum, 'uniquebaretitle', $bee, $citekey)) {
     my $ubt = $dlist->get_entryfield($citekey, 'seenbaretitle');
     if (defined($ubt) and $dlist->get_seenbaretitle($ubt) < 2 ) {
       $dlist->set_entryfield($citekey, 'uniquebaretitle', 1);
@@ -4212,7 +4266,7 @@ sub generate_uniquework {
   my $be = $bibentries->entry($citekey);
   my $bee = $be->get_field('entrytype');
 
-  if (Biber::Config->getblxoption(undef, 'uniquework', $bee, $citekey)) {
+  if (Biber::Config->getblxoption($secnum, 'uniquework', $bee, $citekey)) {
     if ($dlist->get_entryfield($citekey, 'seenwork') and
         $dlist->get_seenwork($dlist->get_entryfield($citekey, 'seenwork')) < 2 ) {
       if ($logger->is_trace()) { # performance tune
@@ -4244,7 +4298,7 @@ sub generate_uniquepa {
   my $be = $bibentries->entry($citekey);
   my $bee = $be->get_field('entrytype');
 
-  if (Biber::Config->getblxoption(undef, 'uniqueprimaryauthor', $bee, $citekey)) {
+  if (Biber::Config->getblxoption($secnum, 'uniqueprimaryauthor', $bee, $citekey)) {
     if ($dlist->get_entryfield($citekey, 'seenprimaryauthor') and
         $dlist->get_seenpa($dlist->get_entryfield($citekey, 'seenprimaryauthor')) < 2 ) {
       if ($logger->is_trace()) { # performance tune
@@ -4307,11 +4361,12 @@ sub sort_list {
     $logger->debug("Locale for sorting is '$thislocale'");
   }
 
-  if ( Biber::Config->getoption('fastsort') ) {
+  if ( Biber::Config->getoption('fastsort') and not $self->{fastsort_warned}++ ) {
     biber_warn("fastsort option no longer required/supported, defaulting to UCA");
   }
 
-  my $collopts = Biber::Config->getoption('collate_options');
+  # Copy the options: the changes below are for this sort only
+  my $collopts = {Biber::Config->getoption('collate_options')->%*};
 
   # UCA level 2 if case insensitive sorting is requested
   unless (Biber::Config->getoption('sortcase')) {
@@ -4331,70 +4386,61 @@ sub sort_list {
     $logger->debug("Sorting with Unicode::Collate (" . stringify_hash($collopts) . ", UCA version: $UCAversion, Locale: " . $Collator->getlocale . ")");
   }
 
-  # Log if U::C::L currently has no tailoring for used locale
-  if ($Collator->getlocale eq 'default') {
+  # Log if neither U::C::L nor biber has a tailoring for the locale
+  unless ($Collator->is_tailored) {
     $logger->info("No sort tailoring available for locale '$thislocale'");
   }
 
-  # For collecting the collation object settings for retrieval in the sort key extractor
+  # The collator and collation options for each sorting field
   my @collateobjs;
+  my %localecollators;
 
   # Instantiate Sort::Key sorter with correct data schema
-  my $sorter = multikeysorter(map {$_->{spec}} $lsds->@*);
+  my $sorter = multikeysorter(map {($_->{spec}, $_->{strspec} // ())} $lsds->@*);
 
-  # Sorting cache to shortcut expensive UCA keygen
-  my $cache;
+  # Sorting cache to shortcut expensive UCA keygen, per sorting field
+  my @cache;
 
   # Construct data needed for sort key extractor
   foreach my $sortset ($sortingtemplate->{spec}->@*) {
-    my $fc = '';
-    my @fc;
-
-    # Re-instantiate collation object if a different locale is required for this sort item.
-    # This can't be done in a ->change() method, has to be a new object.
-    my $cobj;
+    # A different locale for this sort item needs its own collation object, as this
+    # can't be done with ->change(). Make it once per locale. The biber sortlocale
+    # option overrides sortset locales (see the priority order above).
+    my $cobj = $Collator;
     my $sl = locale2bcp47($sortset->[0]{locale});
-    if (defined($sl) and $sl ne $thislocale) {
-      $cobj = 'Biber::UCollate->new(' . "'$sl'" . ",'" . join("','", $collopts->%*) . "')";
-    }
-    else {
-      $cobj = '$Collator';
+    if (defined($sl) and $sl ne $thislocale and not Biber::Config->getoption('sortlocale')) {
+      $cobj = $localecollators{$sl} //= Biber::UCollate->new($sl, $collopts->%*);
     }
 
-    # If the case or upper option on a field is not the global default
-    # set it locally on the $Collator by constructing a change() method call
+    # The global case and upper options, unless the field overrides them. These are set
+    # with ->change() before each use, as the collation objects are shared.
+    my %fc = (level              => $collopts->{level},
+              upper_before_lower => $collopts->{upper_before_lower});
     my $sc = $sortset->[0]{sortcase};
     if (defined($sc) and $sc != Biber::Config->getoption('sortcase')) {
-      push @fc, $sc ? 'level => 4' : 'level => 2';
+      $fc{level} = $sc ? 4 : 2;
     }
     my $su = $sortset->[0]{sortupper};
     if (defined($su) and $su != Biber::Config->getoption('sortupper')) {
-      push @fc, $su ? 'upper_before_lower => 1' : 'upper_before_lower => 0';
+      $fc{upper_before_lower} = $su ? 1 : 0;
     }
+    delete $fc{level} unless defined($fc{level});
 
-    if (@fc) {
-      # This field has custom collation options
-      $fc = '->change(' . join(',', @fc) . ')';
-    }
-    else {
-      # Reset collation options to global defaults if there are no field options
-      # We have to do this as ->change modifies the Collation object
-      $fc = '->change(level => '
-        . $collopts->{level}
-          . ' ,upper_before_lower => '
-            . $collopts->{upper_before_lower}
-              . ')';
-    }
-
-    push @collateobjs, $cobj . $fc;
+    push @collateobjs, [$cobj, \%fc];
   }
 
+  # UCA sort key for the value of sorting field $i
+  my $strkey = sub {
+    my ($i, $sortfield) = @_;
+    return $cache[$i]{$sortfield} //= do {
+      my ($cobj, $fc) = $collateobjs[$i]->@*;
+      $cobj->change($fc->%*);
+      $cobj->getSortKey($sortfield);
+    };
+  };
+
   # Sort::Key sort key extractor called on each element of array to be sorted and
-  # returns an array of the sorting keys for each sorting field. We have to construct
-  # the collator strings and then eval() because passing the collation
-  # objects in directly by reference means that the wrong settings are present on some of them
-  # since they point to the same object and the ->change() calls in later references
-  # therefore change earlier sorting field sorts. So, we have to defer until actual use time.
+  # returns an array of the sorting keys for each sorting field.
   my $extract = sub {
     my @d;
     my $key = $keys[$_];
@@ -4413,13 +4459,13 @@ sub sort_list {
         # normalise all strings to a large int so that they sort after real ints
         # as a fallback
         push @d, looks_like_number($sortfield) ? $sortfield : 2000000000;
+        # ... and sort them among themselves if they can be fallback strings
+        if ($lsds->[$i]{strspec}) {
+          push @d, looks_like_number($sortfield) ? '' : $strkey->($i, $sortfield);
+        }
       }
       else {
-        # Don't do '$sortfield' or "$sortfield" because it might contain quotes
-        my $a = $collateobjs[$i] . "->getSortKey(q{$sortfield})";
-        # Cache index is just the collation object opts and key gen call in string form
-        # since this should be unique for a key/collopts combination
-        push @d, $cache->{$a} ||= eval $a;
+        push @d, $strkey->($i, $sortfield);
       }
     }
     return @d;
@@ -4569,6 +4615,7 @@ sub prepare_tool {
   $self->process_lists;        # process the output lists (sort and filtering)
   $out->create_output_section; # Generate and push the section output into the
                                # into the output object ready for writing
+  $out->create_output_misc;    # Preambles
   return;
 }
 
@@ -4626,10 +4673,11 @@ sub fetch_data {
   }
 
   # Process datasource globs
-  my $ds;
-  foreach my $datasource ($section->get_datasources->@*) {
+  my $ds = [];
+  foreach my $datasource (($section->get_datasources // [])->@*) {
     unless ($datasource->{type} eq 'file') {
       push $ds->@*, $datasource;
+      next;
     }
     foreach my $gds (glob_data_file($datasource->{name}, $datasource->{glob})) {
       push $ds->@*, { type     => $datasource->{type},
@@ -4642,12 +4690,11 @@ sub fetch_data {
 
   # Now actually fetch data with expanded list of data sources
   foreach my $datasource ($section->get_datasources->@*) {
-    # shortcut if we have found all the keys now
-    last unless (@remaining_keys or $section->is_allkeys);
     my $type = $datasource->{type};
     my $name = $datasource->{name};
     my $encoding = $datasource->{encoding};
     my $datatype = $datasource->{datatype};
+
     if ($datatype eq 'biblatexml') {
       my $outfile;
       if (Biber::Config->getoption('tool')) {
@@ -4667,8 +4714,9 @@ sub fetch_data {
         validate_biber_xml($name, 'bltx', 'http://biblatex-biber.sourceforge.net/biblatexml', $outfile);
       }
     }
+
     my $package = 'Biber::Input::' . $type . '::' . $datatype;
-    unless(eval "require $package") {
+    unless($ALLOWEDTYPES{$type} and $ALLOWEDDATATYPES{$datatype} and eval "require $package") {
 
       my ($vol, $dir, undef) = File::Spec->splitpath( $INC{"Biber.pm"} );
       $dir =~ s/\/$//;          # splitpath sometimes leaves a trailing '/'
@@ -4869,9 +4917,15 @@ sub get_dependents {
         my $encoding = $datasource->{encoding};
         my $datatype = $datasource->{datatype};
         my $package = 'Biber::Input::' . $type . '::' . $datatype;
-        eval "require $package" or
+        unless ($ALLOWEDTYPES{$type} and $ALLOWEDDATATYPES{$datatype} and eval "require $package") {
           biber_error("Error loading data source package '$package': $@");
+        }
         $missing->@* = "${package}::extract_entries"->(locate_data_file($name), $encoding, $missing);
+      }
+      # Keys which were found but not created (skipped because of bad data or
+      # by a sourcemap) are missing too
+      foreach my $dk ($new_deps->@*) {
+        push $missing->@*, $dk unless $section->bibentry($dk) or $section->get_citekey_alias($dk) or first {$dk eq $_} $missing->@*;
       }
     }
 
@@ -5104,7 +5158,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

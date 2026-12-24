@@ -108,6 +108,18 @@ sub incr_seenkey {
   return;
 }
 
+=head2 set_seenkey
+
+    Set the seen count of a key
+
+=cut
+
+sub set_seenkey {
+  my ($self, $key, $c) = @_;
+  $self->{seenkeys}{$key} = $c;
+  return;
+}
+
 =head2 reset_caches
 
     Reset section caches which need it
@@ -823,6 +835,8 @@ sub set_dynamic_set {
   my $self = shift;
   my $dkey = shift;
   my @members = @_;
+  # Remember the order of definition, for dynamic_set_keys
+  $self->{dkeysorder}{$dkey} //= scalar(keys $self->{dkeys}->%*);
   $self->{dkeys}{$dkey} = \@members;
   return;
 }
@@ -854,7 +868,9 @@ sub get_dynamic_set {
 
 sub dynamic_set_keys {
   my $self = shift;
-  return [keys $self->{dkeys}->%*];
+  # In order of definition, not hash order, so that the output doesn't change
+  # between runs
+  return [sort {$self->{dkeysorder}{$a} <=> $self->{dkeysorder}{$b}} keys $self->{dkeys}->%*];
 }
 
 =head2 has_dynamic_sets
@@ -940,7 +956,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

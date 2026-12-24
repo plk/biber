@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 # For some reason, PAR::Packer on linux is clever and when processing link lines
@@ -15,9 +14,8 @@
 # for file in `find /usr/local/perl/lib* -name \*.so`; do echo $file >> /tmp/out ;readelf -d $file >> /tmp/out; done
 # and then grep the file for "RPATH"
 
-# Had to add /etc/ld.so.conf.d/biber.conf and put "/usr/local/perl/lib64" in there
-# and then run "sudo ldconfig" so that libbtparse.so is found. Doesn't really make
-# a difference to the build, just the running of Text::BibTeX itself.
+# Text::BibTeX >= 1.00 has btparse compiled into its XS module, so there is
+# no separate libbtparse.so to link or to make findable with ldconfig.
 
 # Using a newer locally built libz and libxml2 (and rebuilt XML::LibXML) in /usr/local because
 # beginning with 32-bit Debian Wheezy, the older ones would segfault
@@ -36,7 +34,7 @@
 # by looking to see if there is a site_perl directory for the module. If there is, we use that
 # version.
 
-declare -r perlv='5.36.0'
+declare -r perlv='5.40.4'
 declare ucpath="/usr/share/perl5/core_perl/Unicode/Collate"
 
 # Unicode::Collate has a site_perl version so has been updated since this
@@ -70,10 +68,11 @@ PAR_VERBATIM=1 /usr/local/bin/pp \
   --module=IO::String \
   --module=PerlIO::utf8_strict \
   --module=Text::CSV_XS \
+  --module=Specio::PP \
+  --module=Specio::XS \
   --module=DateTime \
-  --link=/usr/local/lib/libbtparse.so \
   --link=/usr/lib/libxml2.so \
-  --link=/lib/libz.so \
+  --link=/usr/lib/libz.so \
   --link=/usr/lib/liblzma.so \
   --link=/usr/lib/libxslt.so \
   --link=/usr/lib/libexslt.so \

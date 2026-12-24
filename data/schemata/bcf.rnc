@@ -912,10 +912,12 @@ map =
     element bcf:per_nottype { xsd:string {minLength="1"} }*,
     element bcf:map_step {
       (
-        ( attribute map_entry_clone { xsd:string {minLength="1"} }
+        ( attribute map_entry_clone { xsd:string {minLength="1"} },
+          attribute map_entry_nocite { "1" }?
         ) |
         ( attribute map_entry_new { xsd:string {minLength="1"} },
-          attribute map_entry_newtype { xsd:string {minLength="1"} }
+          attribute map_entry_newtype { xsd:string {minLength="1"} },
+          attribute map_entry_nocite { "1" }?
         ) |
         ( attribute map_entrykey_cited { "1" }?,
           attribute map_entrykey_nocited { "1" }?,
@@ -959,7 +961,7 @@ dmfieldtype =  "field" | "list"
 dmdatatype =  "literal" | "name" | "key" | "entrykey" | "date" | "verbatim" | "integer" | "range" | "code" | "uri" | "datepart" | "keyword" | "option"
 
 # Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-# Copyright 2012-2024 Philip Kime, all rights reserved.
+# Copyright 2012-2026 Philip Kime, all rights reserved.
 
 # This code is free software.  You can redistribute it and/or
 # modify it under the terms of the Artistic License 2.0.

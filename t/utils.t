@@ -5,7 +5,7 @@ use utf8;
 no warnings 'utf8' ;
 use open qw/:std :utf8/;
 
-use Test::More tests => 88;
+use Test::More tests => 100;
 use Test::Differences;
 unified_diff;
 
@@ -19,6 +19,8 @@ use IPC::Cmd qw( can_run );
 use Cwd;
 use Unicode::Normalize;
 use Encode;
+use File::Temp;
+use File::Slurper;
 
 my $cwd = getcwd;
 
@@ -75,7 +77,7 @@ eq_or_diff(normalise_string_underscore('{Foo de Bar, Graf Ludwig}', 1), 'Foo_de_
 # There is a "\x{131}\x{304}" but might look like nothing in current font
 eq_or_diff(NFC(latex_decode('Mu\d{h}ammad ibn M\=us\=a al-Khw\=arizm\={\i} \r{a}')), 'Muḥammad ibn Mūsā al-Khwārizmı̄ å', 'latex decode 1');
 eq_or_diff(latex_decode('\alpha'), '\alpha', 'latex decode 2'); # no greek decoding by default
-eq_or_diff(latex_decode('\textless\textampersand'), '<&', 'latex decode 3'); # checking XML encoding bits
+eq_or_diff(latex_decode('\textless\textampersand'), '<\textampersand', 'latex decode 3'); # checking XML encoding bits; & is special in LaTeX and isn't decoded
 eq_or_diff(latex_encode(NFD('Muḥammad ibn Mūsā al-Khwārizmī')), 'Mu\d{h}ammad ibn M\={u}s\={a} al-Khw\={a}rizm\={\i}', 'latex encode 1');
 eq_or_diff(latex_encode(NFD('α')), 'α', 'latex encode 2'); # no greek encoding by default
 eq_or_diff(NFC(latex_decode("{M{\\'a}t{\\'e}}")), '{Máté}', 'latex decode accent 1 (with redundant explicit brace protection)');
@@ -142,6 +144,8 @@ eq_or_diff(latex_encode(NFD('÷')), '{$\\div$}', 'latex different encode/decode 
 Biber::LaTeX::Recode->init_sets('null', 'full'); # Need to do this to reset
 eq_or_diff(latex_decode('\i'), '\i', 'latex null decode 1');
 eq_or_diff(latex_encode(NFD('ı')), '\i{}', 'latex null encode 2');
+# Special case for \hbox
+eq_or_diff(latex_decode('{$\hbox {N}^3$}'), '{$\hbox{N}^3$}', 'latex null decode 2');
 
 eq_or_diff(rangelen([[10,15]]), 6, 'Rangelen test 1');
 eq_or_diff(rangelen([[10,15],[47, 53]]), 13, 'Rangelen test 2');
@@ -178,3 +182,31 @@ eq_or_diff(strip_noinit('\texttt{freedesktop.org}'), 'freedesktop.org', 'Name st
 eq_or_diff(strip_noinit('\texttt freedesktop.org'), 'freedesktop.org', 'Name strip - 2');
 eq_or_diff(strip_noinit('{\texttt freedesktop.org}'), '{freedesktop.org}', 'Name strip - 3');
 eq_or_diff(strip_noinit('{C.\bibtexspatium A.}'), '{C.A.}', 'Name strip - 4');
+
+# Western Frisian: babel names, and biber's own tailoring as
+# Unicode::Collate::Locale has none (y sorts as i, after it when otherwise equal)
+eq_or_diff(locale2bcp47('westernfrisian'), 'fy-nl', 'Frisian locale - 1');
+eq_or_diff($Biber::Constants::LOCALE_MAP_R{'fy'}, 'westernfrisian', 'Frisian locale - 2');
+my $fy = Biber::UCollate->new('fy-NL', level => 2);
+ok($fy->is_tailored, 'Frisian collation - tailored');
+eq_or_diff([$fy->sort(qw(Duursma Dotinga Doele Dykstra))], [qw(Dykstra Doele Dotinga Duursma)], 'Frisian collation - 1');
+eq_or_diff([$fy->sort(qw(yn in pyk pik))], [qw(in yn pik pyk)], 'Frisian collation - 2');
+ok(Biber::UCollate->new_sortinit('fy-NL')->eq('Y', 'I'), 'Frisian collation - sortinit');
+ok(not(Biber::UCollate->new_sortinit('nl-NL')->eq('Y', 'I')), 'Other locales are not affected');
+
+# Unicode noncharacters are written unchanged in UTF-8 output, without warnings
+{
+  my @w;
+  local $SIG{__WARN__} = sub { push @w, @_ };
+  my $nc = "x\x{FDD0}y\x{FFFE}";
+  my $buf = '';
+  my $fh = open_output(\$buf, 'UTF-8');
+  out($fh, $nc);
+  close $fh;
+  eq_or_diff($buf, encode_utf8($nc), 'Noncharacters - output');
+  my $tmp = File::Temp->new();
+  slurp_switchw($tmp->filename, $nc);
+  eq_or_diff(decode('utf8', File::Slurper::read_binary($tmp->filename)), $nc, 'Noncharacters - slurp_switchw');
+  eq_or_diff(slurp_switchr($tmp->filename, 'utf8')->$*, $nc, 'Noncharacters - round trip');
+  eq_or_diff(\@w, [], 'Noncharacters - no warnings');
+}

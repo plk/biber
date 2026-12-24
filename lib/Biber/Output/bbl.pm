@@ -84,7 +84,7 @@ sub create_output_misc {
       my $outenc = Biber::Config->getoption('output_encoding');
       if ($outenc ne 'UTF-8') {
         # Can this entry be represented in the output encoding?
-        if (encode($outenc, NFC($pa), sub {"\0"}) =~ /\0/) { # Malformed data encoding char
+        if (not eval { encode($outenc, NFC($pa), Encode::FB_CROAK | Encode::LEAVE_SRC); 1 }) { # Malformed data encoding char
           # So convert to macro
           $pa = latex_recode_output($pa);
         }
@@ -107,6 +107,39 @@ sub create_output_misc {
     END
 
   return;
+}
+
+=head2 _recode_entry
+
+    Recode an entry string to LaTeX macros, leaving entry keys and
+    verbatim fields alone
+
+=cut
+
+sub _recode_entry {
+  my $string = shift;
+  my $outenc = Biber::Config->getoption('output_encoding');
+  my $inverb = 0;
+  my $acc = '';
+  foreach my $line (split(/(?<=\n)/, $string)) {
+    my $keep = 0;
+    if ($inverb) {
+      $inverb = 0 if $line =~ m/^\s*\\endl?verb\b/;
+      $keep = 1;
+    }
+    elsif ($line =~ m/^\s*\\l?verb\{/) {
+      $inverb = 1;
+    }
+    elsif ($line =~ m/^\s*\\(?:entry|inset|set)\{/) {
+      $keep = 1;
+    }
+    # Keys and verbatim data are only recoded if they can't be output otherwise
+    unless ($keep and eval { encode($outenc, NFC($line), Encode::FB_CROAK | Encode::LEAVE_SRC); 1 }) {
+      $line = latex_recode_output($line);
+    }
+    $acc .= $line;
+  }
+  return $acc;
 }
 
 =head2 _printfield
@@ -331,7 +364,7 @@ sub set_output_entry {
         }
 
         # Add per-namelist options
-        foreach my $nlo (keys $CONFIG_SCOPEOPT_BIBLATEX{NAMELIST}->%*) {
+        foreach my $nlo (sort keys $CONFIG_SCOPEOPT_BIBLATEX{NAMELIST}->%*) {
           if (defined($nf->${\"get_$nlo"})) {
             my $nlov = $nf->${\"get_$nlo"};
 
@@ -370,7 +403,7 @@ sub set_output_entry {
   foreach my $listfield ($dmh->{lists}->@*) {
     my %msparts;
     foreach my $alts ($be->get_alternates_for_field($listfield)->@*) {
-      my $lf = $alts->{val};
+      my $lf = $alts->{val}->clone; # copy: the list may be shared with other entries
       my $form = $alts->{form} // '';
       my $lang = $alts->{lang} // '';
 
@@ -541,8 +574,8 @@ sub set_output_entry {
   }
 
   # Date meta-information
-  foreach my $d ($dmh->{datefields}->@*) {
-    $d =~ s/date$//;
+  foreach my $datefield ($dmh->{datefields}->@*) {
+    my $d = $datefield =~ s/date$//r;
 
     # Unspecified granularity
     if (my $unspec = $be->get_field("${d}dateunspecified")) {
@@ -660,7 +693,8 @@ sub set_output_entry {
 
   # verbatim lists
   foreach my $vlist ($dmh->{vlists}->@*) {
-    if ( my $vlf = $be->get_field($vlist) ) {
+    if ( my $vlfield = $be->get_field($vlist) ) {
+      my $vlf = $vlfield->clone; # copy: the list may be shared with other entries
       if ( lc($vlf->last_item) eq Biber::Config->getoption('others_string') ) {
         $acc .= "      \\true{more$vlist}\n";
         $vlf->del_last_item;
@@ -787,11 +821,7 @@ sub output {
   }
 
   if (not $target or $target_string eq '-') {
-    my $enc_out;
-    if (Biber::Config->getoption('output_encoding')) {
-      $enc_out = ':encoding(' . Biber::Config->getoption('output_encoding') . ')';
-    }
-    $target = new IO::File ">-$enc_out";
+    $target = open_output('-', Biber::Config->getoption('output_encoding'));
   }
 
   if ($logger->is_debug()) {# performance tune
@@ -803,7 +833,9 @@ sub output {
 
   out($target, $data->{HEAD});
 
-  foreach my $secnum (sort keys $data->{ENTRIES}->%*) {
+  # A section with no found entries still needs its block for its missing keys and aliases
+  my %secnums = map {$_ => 1} map {keys(($data->{$_} // {})->%*)} qw(ENTRIES ALIAS_ENTRIES MISSING_ENTRIES);
+  foreach my $secnum (sort keys %secnums) {
     if ($logger->is_debug()) {# performance tune
       $logger->debug("Writing entries for section $secnum");
     }
@@ -855,17 +887,15 @@ sub output {
 
         # If requested to convert UTF-8 to macros ...
         if (Biber::Config->getoption('output_safechars')) {
-          $entry_string = latex_recode_output($entry_string);
+          $entry_string = _recode_entry($entry_string);
         }
         else { # ... or, check for encoding problems and force macros
           my $outenc = Biber::Config->getoption('output_encoding');
           if ($outenc ne 'UTF-8') {
             # Can this entry be represented in the output encoding?
-            # We must have an ASCII-safe replacement string for encode which is unlikely to be
-            # in the string. Default is "?" which could easily be in URLS so we choose ASCII null
-            if (encode($outenc, NFC($entry_string), sub {"\0"})  =~ /\0/) { # Malformed data encoding char
+            if (not eval { encode($outenc, NFC($entry_string), Encode::FB_CROAK | Encode::LEAVE_SRC); 1 }) { # Malformed data encoding char
               # So convert to macro
-              $entry_string = latex_recode_output($entry_string);
+              $entry_string = _recode_entry($entry_string);
               biber_warn("The entry '$k' has characters which cannot be encoded in '$outenc'. Recoding problematic characters into macros.");
             }
           }
@@ -922,7 +952,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

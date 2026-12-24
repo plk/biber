@@ -67,15 +67,13 @@ sub _getnamehash {
       next;
     }
 
-    # Per-name namehashtemplate
-    if (defined($n->get_namehashtemplatename)) {
-      $nhtname = $n->get_namehashtemplatename;
-    }
+    # Per-name namehashtemplate (for this name only)
+    my $nnhtname = $n->get_namehashtemplatename // $nhtname;
 
-    my $nht = Biber::Config->getblxoption($secnum, 'namehashtemplate')->{$nhtname};
+    my $nht = Biber::Config->getblxoption($secnum, 'namehashtemplate')->{$nnhtname};
 
     unless ($nht) {
-      biber_error("No namehash template called '$nhtname'");
+      biber_error("No namehash template called '$nnhtname'");
     }
 
     foreach my $nt (@nps) {# list type so returns list
@@ -124,15 +122,13 @@ sub _getfullhash {
       next;
     }
 
-    # Per-name namehashtemplate
-    if (defined($n->get_namehashtemplatename)) {
-      $nhtname = $n->get_namehashtemplatename;
-    }
+    # Per-name namehashtemplate (for this name only)
+    my $nnhtname = $n->get_namehashtemplatename // $nhtname;
 
-    my $nht = Biber::Config->getblxoption($secnum, 'namehashtemplate')->{$nhtname};
+    my $nht = Biber::Config->getblxoption($secnum, 'namehashtemplate')->{$nnhtname};
 
     unless ($nht) {
-      biber_error("No namehash template called '$nhtname'");
+      biber_error("No namehash template called '$nnhtname'");
     }
 
     foreach my $nt (@nps) {# list type so returns list
@@ -203,13 +199,11 @@ sub _getnamehash_u {
   foreach my $n ($names->first_n_names($visible)->@*) {
     my $nid = $n->get_id;
 
-    # Per-name uniquenametemplate
-    if (defined($n->get_uniquenametemplatename)) {
-      $untname = $n->get_uniquenametemplatename;
-    }
+    # Per-name uniquenametemplate (for this name only)
+    my $nuntname = $n->get_uniquenametemplatename // $untname;
 
     # Use nameuniqueness template to construct hash
-    foreach my $nps (Biber::Config->getblxoption($secnum, 'uniquenametemplate')->{$untname}->@*) {
+    foreach my $nps (Biber::Config->getblxoption($secnum, 'uniquenametemplate')->{$nuntname}->@*) {
       # Same as omitting this
       next if defined($nps->{disambiguation}) and ($nps->{disambiguation} eq 'none');
       my $npn = $nps->{namepart};
@@ -608,22 +602,16 @@ sub _label_name {
 
     foreach my $name ($names->names->@*) {
 
-      # name scope labelalphanametemplate
-      if (defined($name->get_labelalphanametemplatename)) {
-        $lantname = $name->get_labelalphanametemplatename;
-      }
-
-      # name scope useprefix
-      if (defined($name->get_useprefix)) {
-        $useprefix = $name->get_useprefix;
-      }
+      # name scope labelalphanametemplate and useprefix (for this name only)
+      my $nlantname = $name->get_labelalphanametemplatename // $lantname;
+      my $nuseprefix = $name->get_useprefix // $useprefix;
 
       # In future, perhaps there will be a need for more namepart use* options and
       # therefore $opts will come from somewhere else
-      $opts->{useprefix} = $useprefix;
+      $opts->{useprefix} = $nuseprefix;
 
       # Now extract the template to use from the global hash of templates
-      my $lnat = Biber::Config->getblxoption(undef, 'labelalphanametemplate')->{$lantname};
+      my $lnat = Biber::Config->getblxoption(undef, 'labelalphanametemplate')->{$nlantname};
 
       my $preacc; # arrayref accumulator for "pre" nameparts
       my $mainacc; # arrayref accumulator for main non "pre" nameparts
@@ -730,6 +718,10 @@ sub _process_label_attributes {
   my $section = $self->sections->get_section($secnum);
   my @citekeys = $section->get_citekeys;
   my $nindex = first_index {$_ eq $citekey} @citekeys;
+  # The "v" and "l" caches depend on the data list (its name template and visible names),
+  # the name parts and the width options of the label part, not only on the field
+  my $lcachekey = join("\x{10FFFD}", $field // '', $dlist->get_name, ($nameparts // [])->@*,
+                       map {$labelattrs->{$_} // ''} qw(substring_width substring_width_max substring_fixed_threshold));
 
   foreach my $fieldinfo ($fieldstrings->@*) {
     my $field_string = $fieldinfo->[0];
@@ -739,12 +731,12 @@ sub _process_label_attributes {
       # dynamically disambiguated width (individual name disambiguation)
       if ($labelattrs->{substring_width} =~ /v/ and $field) {
         # Use the cache if there is one
-        if (my $lcache = $section->get_labelcache_v($field)) {
+        if (my $lcache = $section->get_labelcache_v($lcachekey)) {
           if ($logger->is_debug()) { # performance tune
             $logger->debug("Using label disambiguation cache (name) for '$field' in section $secnum");
           }
           # Use the global index override if set (substring_width =~ /f/)
-          $field_string = ${$lcache->{$field_string}{data}}[$lcache->{globalindices}{$field_string} || $lcache->{$field_string}{index}];
+          $field_string = ${$lcache->{$field_string}{data}}[$lcache->{globalindices}{$field_string} // $lcache->{$field_string}{index}];
         }
         else {
           # This contains a mapping of strings to substrings of increasing lengths
@@ -810,19 +802,19 @@ sub _process_label_attributes {
           }
 
           # Use the global index override if set (substring_width =~ /f/)
-          $field_string = ${$lcache->{$field_string}{data}}[$lcache->{globalindices}{$field_string} || $lcache->{$field_string}{index}];
+          $field_string = ${$lcache->{$field_string}{data}}[$lcache->{globalindices}{$field_string} // $lcache->{$field_string}{index}];
           if ($logger->is_trace()) { # performance tune
             $logger->trace("Label disambiguation cache for '$field' " .
                            ($nameparts ? '(' . join(',', $nameparts->@*) . ') ' : '') .
                            "in section $secnum:\n " . Data::Dump::pp($lcache));
           }
-          $section->set_labelcache_v($field, $lcache);
+          $section->set_labelcache_v($lcachekey, $lcache);
         }
       }
       # dynamically disambiguated width (list disambiguation)
       elsif ($labelattrs->{substring_width} =~ /l/ and $field) {
         # Use the cache if there is one
-        if (my $lcache = $section->get_labelcache_l($field)) {
+        if (my $lcache = $section->get_labelcache_l($lcachekey)) {
           if ($logger->is_debug()) { # performance tune
             $logger->debug("Using label disambiguation cache (list) for '$field' in section $secnum");
           }
@@ -844,7 +836,7 @@ sub _process_label_attributes {
                            ($nameparts ? '(' . join(',', $nameparts->@*) . ') ' : '') .
                            "in section $secnum:\n " . Data::Dump::pp($lcache));
           }
-          $section->set_labelcache_l($field, $lcache);
+          $section->set_labelcache_l($lcachekey, $lcache);
         }
       }
       # static substring width
@@ -1168,7 +1160,8 @@ sub _dispatch_table_sorting {
   if ($dmf->{fieldtype} eq 'list' and $dmf->{datatype} eq 'name') {
     return [\&_sort_name, [$field]];
   }
-  elsif ($dmf->{datatype} eq 'verbatim' or $dmf->{datatype} eq 'uri') {
+  elsif ($dmf->{fieldtype} eq 'field' and
+         ($dmf->{datatype} eq 'verbatim' or $dmf->{datatype} eq 'uri')) {
     return [\&_sort_verbatim, [$field]];
   }
   elsif ($dmf->{fieldtype} eq 'field' and $dmf->{datatype} eq 'literal' ) {
@@ -1269,6 +1262,7 @@ sub _generatesortinfo {
     # and so have no impact until later sort items where the final item becomes the
     # sorting key for every subsequent sorting item.
     if (my $f = $BIBER_SORT_FINAL) {
+      $f = 0 if $f eq 'BIBERZERO';
       push $sortobj->@*, ($BIBER_SUPPRESS_FINAL ? '' : $f);
       $BIBER_SUPPRESS_FINAL = 0;
     }
@@ -1292,7 +1286,7 @@ sub _generatesortinfo {
     my $pre = Biber::Config->getblxoption($secnum, 'presort', $be->get_field('entrytype'), $citekey);
 
     # Strip off the prefix
-    $ss =~ s/\A$pre$sorting_sep+//;
+    $ss =~ s/\A\Q$pre\E$sorting_sep+//;
     my $init = Unicode::GCString->new(normalise_string($ss))->substr(0, 1)->as_string;
     $dlist->set_sortinitdata_for_key($citekey, $init);
   }
@@ -1368,7 +1362,8 @@ sub _sort_integer {
   my ($self, $citekey, $secnum, $section, $be, $dlist, $sortelementattributes, $args) = @_;
   my $dmtype = $args->[0]; # get int field type
   my $bee = $be->get_field('entrytype');
-  if (my $field = $be->get_field($dmtype)) {
+  my $field = $be->get_field($dmtype);
+  if (defined($field) and $field ne '') { # 0 is a value (year 0, volume 0)
 
     # Make an attempt to map roman numerals to integers for sorting unless suppressed
     if (isroman(NFKD($field)) and
@@ -1497,7 +1492,8 @@ sub _sort_list_verbatim {
 sub _sort_literal {
   my ($self, $citekey, $secnum, $section, $be, $dlist, $sortelementattributes, $args) = @_;
   my $literal = $args->[0]; # get actual field
-  if (my $field = $be->get_field($literal, $sortelementattributes->{form}, $sortelementattributes->{lang})) {
+  my $field = $be->get_field($literal, $sortelementattributes->{form}, $sortelementattributes->{lang});
+  if (defined($field) and $field ne '') {
     my $string = normalise_string_sort($field, $literal);
     return _translit($literal, $be, _process_sort_attributes($string, $sortelementattributes));
   }
@@ -1508,13 +1504,14 @@ sub _sort_literal {
 
 # This is a meta-sub which uses the optional arguments to the dispatch code
 # It's done to avoid having many repetitions of almost identical sorting code
-# for literal strings which need no normalising/translit. Nosort is still honoured.
+# for literal strings which need no normalising/translit.
 sub _sort_verbatim {
   my ($self, $citekey, $secnum, $section, $be, $dlist, $sortelementattributes, $args) = @_;
-  my $literal = $args->[0]; # get actual field
-  if (my $field = $be->get_field($literal, $sortelementattributes->{form}, $sortelementattributes->{lang})) {
-    my $string = strip_nosort($field, $literal);
-    return _process_sort_attributes($field, $sortelementattributes);
+  my $verb = $args->[0]; # get actual field
+  my $field = $be->get_field($verb, $sortelementattributes->{form}, $sortelementattributes->{lang});
+  if (defined($field) and $field ne '') {
+    my $string = normalise_string_sort($field, $verb);
+    return _process_sort_attributes($string, $sortelementattributes);
   }
   else {
     return '';
@@ -1658,19 +1655,17 @@ sub _namestring {
 
   foreach my $n ($names->first_n_names($visible)->@*) {
 
-    # Name scope useprefix option
-    if (defined($n->get_useprefix)) {
-      $useprefix = $n->get_useprefix;
-    }
+    # Name scope useprefix option (for this name only)
+    my $nuseprefix = $n->get_useprefix // $useprefix;
 
     # Override with any name scope sorting name key template option
     # This won't override the visibility type selection already taken from higher-level
     # sorting namekey templates since this option only applies at name list level and higher
     # anyway and this is individual name scope
-    $snkname = $n->get_sortingnamekeytemplatename // $snkname;
+    my $nsnkname = $n->get_sortingnamekeytemplatename // $snkname;
 
     # Now get the actual sorting name key template
-    my $snk = Biber::Config->getblxoption(undef, 'sortingnamekeytemplate')->{$snkname};
+    my $snk = Biber::Config->getblxoption(undef, 'sortingnamekeytemplate')->{$nsnkname};
 
     # Get the sorting name key specification and use it to construct a sorting key for each name
     my $kpa = [];
@@ -1685,7 +1680,7 @@ sub _namestring {
 
           # useprefix can be name list or name local
           if ($useopt and $useopt eq 'useprefix') {
-            $useoptval = map_boolean('useprefix', $useprefix, 'tonum');
+            $useoptval = map_boolean('useprefix', $nuseprefix, 'tonum');
           }
 
           if (my $npstring = $n->get_namepart($namepart)) {
@@ -1702,19 +1697,21 @@ sub _namestring {
                 # The namepart is padded to the longest namepart in the ref
                 # section as this is the only way to make sorting work
                 # properly. The padding is spaces as this sorts before all
-                # glyphs but it also of variable weight and ignorable in
+                # glyphs but is also of variable weight and ignorable in
                 # DUCET so we have to set U::C to variable=>'non-ignorable'
                 # as sorting default so that spaces are non-ignorable
                 $nps = normalise_string_sort(join('', $npistring->@*), $field);
 
                 # pad all nameparts
-                $nps = sprintf("%-*s", $section->get_np_length("${namepart}-i"), $nps);
+                # have to NFC for the padding otherwise the glyph length calculations are wrong
+                $nps = NFD(sprintf("%-*s", $section->get_np_length("${namepart}-i"), NFC($nps)));
               }
               else {
                 $nps = normalise_string_sort($npstring, $field);
 
                 # pad all nameparts
-                $nps = sprintf("%-*s", $section->get_np_length($namepart), $nps);
+                # have to NFC for the padding otherwise the glyph length calculations are wrong
+                $nps = NFD(sprintf("%-*s", $section->get_np_length($namepart), NFC($nps)));
               }
               $kps .= $nps;
             }
@@ -1830,7 +1827,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

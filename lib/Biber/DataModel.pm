@@ -66,9 +66,9 @@ sub new {
       }
 
       # Constraints
-      foreach my $uc ($udm->{constraints}[0]{constraint}->@*) {
-        push $dm->{constraints}[0]{constraint}->@*, $uc;
-      }
+      # Each block of constraints applies to its own entrytypes, so add the user's
+      # blocks as they are
+      push $dm->{constraints}->@*, ($udm->{constraints} // [])->@*;
 
       # Entryfields
       foreach my $uef ($udm->{entryfields}->@*) {
@@ -210,7 +210,9 @@ sub new {
           if ($c->{type} eq 'mandatory') {
             # field
             foreach my $f ($c->{field}->@*) {
-              push $self->{entrytypesbyname}{$es}{constraints}{mandatory}->@*, $f->{content};
+              if (not first {$f->{content} eq $_} $self->{entrytypesbyname}{$es}{constraints}{mandatory}->@*) {
+                push $self->{entrytypesbyname}{$es}{constraints}{mandatory}->@*, $f->{content};
+              }
             }
             # xor set of fields
             # [ XOR, field1, field2, ... , fieldn ]
@@ -333,7 +335,9 @@ sub new {
   # Mapping of sorting fields to Sort::Key sort data types which are not 'str'
   $self->{sortdataschema} = sub {
     my $f = shift;
-    if (first {$f eq $_} ('intciteorder', 'citeorder', 'citecount', $self->{helpers}{integers}->@*)) {
+    if (first {$f eq $_} ('intciteorder', 'citeorder', 'citecount',
+                          'labelyear', 'labelmonth', 'labelday',
+                          $self->{helpers}{integers}->@*)) {
       return 'int';
     }
     else {
@@ -919,15 +923,18 @@ sub check_data_constraints {
     elsif ($c->{datatype} eq 'integer' or
            $c->{datatype} eq 'datepart') {
       foreach my $f ($c->{fields}->@*) {
-        if (my $fv = $be->get_field($f)) {
-          if (my $fmin = $c->{rangemin}) {
+        my $fv = $be->get_field($f);
+        if (defined($fv) and $fv ne '') { # 0 is a value
+          my $fmin = $c->{rangemin};
+          if (defined($fmin) and $fmin ne '') {
             unless ($fv >= $fmin) {
               push @warnings, "Datamodel: $et entry '$key' ($ds): Invalid value of field '$f' must be '>=$fmin' - ignoring field";
               $be->del_field($f);
               next;
             }
           }
-          if (my $fmax = $c->{rangemax}) {
+          my $fmax = $c->{rangemax};
+          if (defined($fmax) and $fmax ne '') {
             unless ($fv <= $fmax) {
               push @warnings, "Datamodel: $et entry '$key' ($ds): Invalid value of field '$f' must be '<=$fmax' - ignoring field";
               $be->del_field($f);
@@ -1520,7 +1527,7 @@ L<https://github.com/plk/biber/issues>.
 
 =head1 COPYRIGHT & LICENSE
 
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

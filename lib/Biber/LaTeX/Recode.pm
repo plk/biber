@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use parent qw(Exporter);
 use Biber::Config;
+use Biber::Constants;
 use Digest::MD5 qw( md5_hex );
 use Encode;
 use File::Slurper;
@@ -85,16 +86,19 @@ sub init_sets {
     if ( can_run('kpsewhich') ) {
       run3 [ 'kpsewhich', $rdata ], \undef, \$mapdata, \$err, { return_if_system_error => 1};
       if ($? == -1) {
-        biber_error("Error running kpsewhich to look for output_safechars data file: $err");
+        Biber::Utils::biber_error("Error running kpsewhich to look for recode data file: $err");
       }
 
       chomp $mapdata;
       $mapdata =~ s/\cM\z//xms; # kpsewhich in cygwin sometimes returns ^M at the end
       $mapdata = undef unless $mapdata; # sanitise just in case it's an empty string
     }
-    else {
-      biber_error("Can't run kpsewhich to look for output_safechars data file: $err");
+    # Without kpsewhich, or if it didn't find the file, try the name as given
+    $mapdata //= $rdata if -f $rdata;
+    unless (defined($mapdata)) {
+      Biber::Utils::biber_error("Cannot find recode data file '$rdata'");
     }
+
     $logger->info("Using user-defined recode data file '$mapdata'");
   }
   else {
@@ -113,7 +117,7 @@ sub init_sets {
 
   # Read driver config file
   my $xml = Biber::Utils::slurp_switchr($mapdata)->$*;
-  my $doc = XML::LibXML->load_xml(string => $xml);
+  my $doc = XML::LibXML->load_xml(string => $xml, %XML_PARSER_SAFE);
   my $xpc = XML::LibXML::XPathContext->new($doc);
 
   my @types = qw(letters diacritics punctuation symbols negatedsymbols superscripts cmdsuperscripts dings greek);
@@ -209,10 +213,14 @@ sub latex_decode {
     my $norm      = exists $opts{normalize} ? $opts{normalize} : 1;
     my $norm_form = exists $opts{normalization} ? $opts{normalization} : 'NFD';
 
-    # Deal with raw TeX \char macros.
-    $text =~ s/\\char"(\p{ASCII_Hex_Digit}+)/"chr(0x$1)"/gee; # hex chars
-    $text =~ s/\\char'(\d+)/"chr(0$1)"/gee;  # octal chars
-    $text =~ s/\\char(\d+)/"chr($1)"/gee;    # decimal chars
+    # Special case for \h?box which requires braces around single chars
+    $text =~ s/\\(h?box)\s+\{(\X)\}/\\$1\{$2\}/g;
+
+    # The virtual 'null' set turns decoding off
+    return $text if $set_d eq 'null';
+
+    # Deal with raw TeX \char macros:\char"7B (hex), \char'173 (octal), \char123 (decimal)
+    $text =~ s/(\\char(?:"([0-9A-Fa-f]+)|'([0-7]+)|([0-9]+)))/_tex_char($1, $2, $3, $4)/ge;
 
     $text =~ s/(\\[a-zA-Z]+)\\(\s+)/$1\{\}$2/g;    # \foo\ bar -> \foo{} bar
     $text =~ s/([^{]\\\w)([;,.:%])/$1\{\}$2/g;     #} Aaaa\o,  -> Aaaa\o{},
@@ -232,13 +240,14 @@ sub latex_decode {
         $text =~ s/\\textsuperscript\{\\($re)\}/$map->{$1}/ge;
       }
       elsif ($type eq 'dings') {
-        $text =~ s/\\ding\{([2-9AF][0-9A-F])\}/$map->{$1}/ge;
+        # \ding takes a decimal character code; the map is keyed by hex codes
+        $text =~ s/\\ding\{(\d+)\}/$map->{sprintf('%X', $1)} \/\/ "\\ding{$1}"/ge;
       }
       elsif ($type eq 'letters') {
         $text =~ s/\\($re)(?:\{\}|\s+|\b)/$map->{$1}/ge;
       }
       elsif (first {$type eq $_} ('punctuation', 'symbols', 'greek')) {
-        $text =~ s/\\($re)(?: \{\}|\s+|\b)/$map->{$1}/ge;
+        $text =~ s/\\($re)(?:\{\}|\s+|(?<![a-zA-Z])|(?![a-zA-Z]))/$map->{$1}/ge;
       }
       elsif ($type eq 'diacritics') {
 
@@ -254,7 +263,10 @@ sub latex_decode {
         # braces
         # Using the VLB method from the link below, this is equivalent to:
         # $text =~ s/(?<!\\$re)\{(\X)\}/\x{f}$1\x{e}/g;
-        $text =~ s/(?!(?=(?'a'[\s\S]*))(?'b'\\$re(?=\k'a'\z)|(?<=(?=x^|(?&b))[\s\S])))\{(\X)\}/\x{f}$3\x{e}/g;
+        $text =~ s/(?!(?=(?'a'[\s\S]*))(?'b'\\$re\s*(?=\k'a'\z)|(?<=(?=x^|(?&b))[\s\S])))\{(\X)\}/\x{f}$3\x{e}/g;
+
+        # The tie accent spans two letters: \t{oo} -> o U+0361 o
+        $text =~ s/\\t\s*\{(\pL\pM*)(\pL\pM*)\}/$1\x{361}$2/g;
 
         # Rename protecting braces so that they are not broken by RE manipulations
         $text =~ s/(\{?)\\($re)\s*\{(\pL\pM*)\}(\}?)/$bracemap->{$1} . $3 . $map->{$2} . $bracemap->{$4}/ge;
@@ -281,7 +293,7 @@ sub latex_decode {
                        (?(?{$2}) # code block condition (space matched earlier after diacritic?)
                          \pL # yes pattern
                        | # no pattern
-                         [^A-Za-z]
+                         [^A-Za-z\s]
                        ) # close conditional
                      ) # close conditional
                      \pM* # optional marks
@@ -343,6 +355,21 @@ sub latex_decode {
     }
 }
 
+# Convert the number of a TeX \char to a character. Leave the macro alone if the number
+# is not a Unicode character, is a control character (whose meaning in TeX depends on the
+# font), or would be a brace or backslash, which would change the structure of the data.
+sub _tex_char {
+  my ($orig, $hex, $oct, $dec) = @_;
+  my ($digits, $base) = defined($hex) ? ($hex, 16) : defined($oct) ? ($oct, 8) : ($dec, 10);
+  $digits =~ s/^0+(?=.)//;
+  return $orig if length($digits) > 7;
+  my $n = $base == 16 ? hex($digits) : $base == 8 ? oct($digits) : $digits + 0;
+  return $orig if $n > 0x10FFFF or $n < 0x20 or $n == 0x7F or ($n >= 0xD800 and $n <= 0xDFFF);
+  my $c = chr($n);
+  return $orig if $c =~ /[{}\\]/;
+  return $c;
+}
+
 =head2 latex_encode($text, @options)
 
 Converts UTF-8 to LaTeX
@@ -370,7 +397,7 @@ sub latex_encode {
       $text =~ s/($re)/"\\textsuperscript{\\" . $map->{$1} . "}"/ge;
     }
     elsif ($type eq 'dings') {
-      $text =~ s/($re)/'\ding{' . $map->{$1} . '}'/ge;
+      $text =~ s/($re)/'\ding{' . hex($map->{$1}) . '}'/ge;
     }
     elsif ($type eq 'letters') {
       # General macros (excluding special encoding excludes)
@@ -436,7 +463,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

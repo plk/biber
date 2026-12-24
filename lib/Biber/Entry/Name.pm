@@ -14,6 +14,7 @@ use Data::Dump qw( pp );
 use Data::Uniqid qw (suniqid);
 use Log::Log4perl qw( :no_extra_logdie_message );
 use List::Util qw( first );
+use Storable qw( dclone );
 use Unicode::Normalize;
 no autovivification;
 my $logger = Log::Log4perl::get_logger('main');
@@ -80,6 +81,20 @@ sub new {
   else {
     return bless {id => suniqid}, $class;
   }
+}
+
+=head2 clone
+
+    Copy a Biber::Entry::Name object, with a new id so that per-name state is
+    not shared with the original
+
+=cut
+
+sub clone {
+  my $self = shift;
+  my $new = dclone($self);
+  $new->{id} = suniqid;
+  return $new;
 }
 
 =head2 notnull
@@ -226,7 +241,7 @@ sub name_to_biblatexml {
 
 
   # Add per-name options
-  foreach my $no (keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
+  foreach my $no (sort keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
     if (defined($self->${\"get_$no"})) {
       my $nov = $self->${\"get_$no"};
 
@@ -316,7 +331,7 @@ sub name_to_bibjson {
 
 
   # Add per-name options
-  foreach my $no (keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
+  foreach my $no (sort keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
     if (defined($self->${\"get_$no"})) {
       my $nov = $self->${\"get_$no"};
 
@@ -472,7 +487,7 @@ sub name_to_bbl {
   }
 
   # Add per-name options
-  foreach my $no (keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
+  foreach my $no (sort keys $CONFIG_SCOPEOPT_BIBLATEX{NAME}->%*) {
     if (defined($self->${\"get_$no"})) {
       my $nov = $self->${\"get_$no"};
 
@@ -586,6 +601,10 @@ sub name_to_xname {
   foreach my $np (sort $dm->get_constant_value('nameparts')) {# list type so returns list
     if ($parts->{$np} = $self->get_namepart($np)) {
       $parts->{$np} =~ s/~/ /g;
+      # Restore any braces around the part in the original
+      if ($self->was_stripped($np)) {
+        $parts->{$np} = Biber::Utils::add_outer($parts->{$np});
+      }
       push @namestring, "$np$xns" . $parts->{$np};
     }
   }
@@ -631,7 +650,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

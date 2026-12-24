@@ -13,7 +13,8 @@ use Data::Dump qw( pp );
 use Digest::MD5 qw( md5_hex );
 use Encode;
 use Log::Log4perl qw( :no_extra_logdie_message );
-use List::Util qw( first );
+use List::Util qw( any first );
+use Scalar::Util qw( blessed );
 
 my $logger = Log::Log4perl::get_logger('main');
 
@@ -173,18 +174,18 @@ sub clone {
   my $new = Biber::Entry->new($newkey);
 
   while (my ($k, $v) = each(%{$self->{datafields}})) {
-    $new->{datafields}{$k} = $v;
+    $new->{datafields}{$k} = inherited_value($v);
   }
 
   # Clone xdata information
   $new->{xdatarefs} = $self->{xdatarefs};
 
   # clone derived date fields
-  foreach my $df ($self->{dmh}->{datefields}->@*) {
-    $df =~ s/date$//;
+  foreach my $datefield ($self->{dmh}->{datefields}->@*) {
+    my $df = $datefield =~ s/date$//r;
     foreach my $dsf ('dateunspecified', 'datesplit', 'datejulian',
                      'enddatejulian', 'dateapproximate', 'enddateapproximate',
-                     'dateuncertain', 'enddateuncertain', 'yeardivision', 'yeardivision',
+                     'dateuncertain', 'enddateuncertain', 'yeardivision', 'endyeardivision',
                      'era', 'endera') {
       if (my $ds = $self->{derivedfields}{"$df$dsf"}) {
         $new->{derivedfields}{"$df$dsf"} = $ds;
@@ -486,6 +487,40 @@ sub set_field {
   return;
 }
 
+
+=head2 inherited_value
+
+    Return a copy of a field value for inheritance by another entry. Values must
+    not be shared between entries: lists are changed in place (eg. when "others"
+    is removed on output) and per-list and per-name state is keyed by the ids of
+    name lists and names.
+
+=cut
+
+sub inherited_value {
+  my $val = shift;
+  if (blessed($val) and $val->isa('Biber::Entry::Names')) {
+    return $val->clone;
+  }
+  elsif (blessed($val) and $val->isa('Biber::Entry::List')) {
+    return $val->clone;
+  }
+  elsif (blessed($val) and $val->isa('Biber::Entry::FieldValue')) {
+    # Multiscript field: copy each alternate
+    my $new = bless {key => $val->{key}}, ref($val);
+    foreach my $form (keys $val->{alternates}->%*) {
+      foreach my $lang (keys $val->{alternates}{$form}->%*) {
+        $new->{alternates}{$form}{$lang} = inherited_value($val->{alternates}{$form}{$lang});
+      }
+    }
+    return $new;
+  }
+  elsif (ref($val) eq 'ARRAY') {
+    return [ $val->@* ];
+  }
+  return $val;
+}
+
 =head2 set_datafield
 
     Set a field which is in the datasource
@@ -774,7 +809,7 @@ sub has_keyword {
   no autovivification;
   my ($self, $keyword) = @_;
   if (my $kws = $self->{datafields}{keywords}) {
-    return (first {$_ eq $keyword} $kws->get_items->@*) ? 1 : 0;
+    return (any {$_ eq $keyword} $kws->get_items->@*) ? 1 : 0;
   }
   else {
     return 0;
@@ -845,14 +880,14 @@ sub set_inherit_from {
       # sets can have their own shorthands and it's not useful to inherit this anyway
       next if fc($field) eq fc('shorthand');
 
-      $self->set_datafield($field, $parent->get_field($field, $form, $lang), $form, $lang);
+      $self->set_datafield($field, inherited_value($parent->get_field($field, $form, $lang)), $form, $lang);
     }
   }
 
   # Datesplit is a special non datafield and needs to be inherited for any
   # validation checks which may occur later
-  foreach my $df ($self->{dmh}->{datefields}->@*) {
-    $df =~ s/date$//;
+  foreach my $datefield ($self->{dmh}->{datefields}->@*) {
+    my $df = $datefield =~ s/date$//r;
     if (my $ds = $parent->get_field("${df}datesplit")) {
       $self->set_field("${df}datesplit", $ds);
     }
@@ -876,6 +911,11 @@ sub resolve_xdata {
   my $entry_key = $self->get_field('citekey');
   my $bee = $self->get_field('entrytype');
   my $dm = Biber::Config->get_dm;
+
+  # An XDATA entry which itself has XDATA references is resolved when it is first
+  # referenced. Don't do this again for later referrers, as granular references
+  # splice into its fields.
+  return if $self->{xdata_resolved};
 
   # $xdata =
   # [
@@ -947,7 +987,7 @@ sub resolve_xdata {
                                                        $lang);
 
                 next if $field eq 'ids'; # Never inherit aliases
-                $self->set_datafield($field, $xdataentry->get_field($field, $form, $lang), $form, $lang);
+                $self->set_datafield($field, inherited_value($xdataentry->get_field($field, $form, $lang)), $form, $lang);
 
                 if ($logger->is_debug()) { # performance tune
                   $logger->debug("Setting field '$field' in entry '$entry_key' via XDATA");
@@ -1031,7 +1071,8 @@ sub resolve_xdata {
               }
             }
             # Non-name lists
-            elsif ($dm->field_is_fieldtype('list', $reffield)) {
+            elsif ($dm->field_is_fieldtype('list', $reffield) or
+                   ($dm->get_fieldformat($reffield) // '') eq 'xsv') { # xsv fields are lists too
               if ($xdatum->{xdataposition} eq '*') { # insert all positions from XDATA field
                 my $bibentries = $section->bibentries;
                 my $be = $bibentries->entry($xdatum->{xdataentries}[0]);
@@ -1080,7 +1121,7 @@ sub resolve_xdata {
             }
             # Non-list
             else {
-              $self->set_datafield($reffield, $xdataentry->get_field($xdatafield, $xdataform, $xdatalang), $refform, $reflang);
+              $self->set_datafield($reffield, inherited_value($xdataentry->get_field($xdatafield, $xdataform, $xdatalang)), $refform, $reflang);
 
               # Inherit annotations for the field and remap indices to new positions in target
               Biber::Annotation->inherit_annotations($xdataentry->get_field('citekey'),
@@ -1105,6 +1146,7 @@ sub resolve_xdata {
       }
     }
   }
+  $self->{xdata_resolved} = 1;
 }
 
 =head2 inherit_from
@@ -1221,7 +1263,7 @@ sub inherit_from {
                                                      $form,
                                                      $lang);
 
-              $self->set_datafield($field->{target}, $parent->get_field($field->{source}, $form, $lang), $form, $tlang);
+              $self->set_datafield($field->{target}, inherited_value($parent->get_field($field->{source}, $form, $lang)), $form, $tlang);
 
               # Ignore uniqueness information tracking for this inheritance?
               my $ignore = $inherit->{ignore} || $dignore;
@@ -1251,16 +1293,17 @@ sub inherit_from {
     # ONLY DO THIS FOR ENTRIES WITH xDATE FIELDS - LEGACY YEAR/MONTH MESS THINGS UP
     # AND WE JUST IGNORE THEM FOR THIS PRE-PROCESSING STEP
     my @filtered_fields;
-    my @removed_fields;
+    my %removed_dates; # date types (eg. '' or 'orig') whose parts we skipped
     foreach my $field (@fields) {
       if (first {$_ eq $field} $self->{dmh}->{dateparts}->@*) {
-        if ($parent->get_field('datesplit') and $self->get_field('datesplit')) {
+        my $t = $field =~ s/(?:end)?(?:year|month|day|hour|minute|second|yeardivision|timezone)$//r;
+        if ($parent->get_field("${t}datesplit") and $self->get_field("${t}datesplit")) {
           if ($self->date_fields_exist($field)) {
             if ($override_target eq 'true') {
               $self->delete_date_fields($field); # clear out all date field parts in target
             }
             else {
-              push @removed_fields, $field;
+              $removed_dates{$t} = 1;
               next;
             }
           }
@@ -1275,7 +1318,7 @@ sub inherit_from {
       my $df = $datefield =~ s/date$//r;
       # Ignore derived date special fields from date fields which we have skipped
       # because they already exist in the child.
-      next if first {$_ eq $datefield} @removed_fields;
+      next if $removed_dates{$df};
       foreach my $dsf ('dateunspecified', 'datesplit', 'datejulian',
                        'enddatejulian', 'dateapproximate', 'enddateapproximate',
                        'dateuncertain', 'enddateuncertain', 'yeardivision', 'endyeardivision',
@@ -1328,7 +1371,7 @@ sub inherit_from {
             Biber::Annotation->set_annotation('field', $target_key, $field, $form, $tlang, 'mslang', $lang, 1);
           }
 
-          $self->set_datafield($field, $parent->get_field($field, $form, $lang), $form, $tlang);
+          $self->set_datafield($field, inherited_value($parent->get_field($field, $form, $lang)), $form, $tlang);
 
           # Ignore uniqueness information tracking for this inheritance?
           Biber::Config->add_uniq_ignore($target_key, $field, $dignore);
@@ -1339,8 +1382,8 @@ sub inherit_from {
   }
   # Datesplit is a special non datafield and needs to be inherited for any
   # validation checks which may occur later
-  foreach my $df ($self->{dmh}->{datefields}->@*) {
-    $df =~ s/date$//;
+  foreach my $datefield ($self->{dmh}->{datefields}->@*) {
+    my $df = $datefield =~ s/date$//r;
     if (my $ds = $parent->get_field("${df}datesplit")) {
       $self->set_field("${df}datesplit", $ds);
     }
@@ -1376,7 +1419,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

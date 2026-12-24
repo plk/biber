@@ -142,7 +142,8 @@ sub _pre {
     }
   }
   if (defined($p{self}{scriptmap})) {
-    $p{input} =~ s/(\d+)/$p{self}{scriptmap}{stoa}{$1}/xge;
+    # ASCII digit runs aren't in the map and are kept as they are
+    $p{input} =~ s/(\d+)/$p{self}{scriptmap}{stoa}{$1} \/\/ $1/xge;
   }
 
   # ISO 8601-2:2016 4.2.1 (uncertain)
@@ -170,7 +171,7 @@ sub _pre {
   }
 
   # ISO8601-2:2016 4.8 (yeardivisions)
-  if ($p{input} =~ s/^(-?\d{4})-([23]\d|4[01])$/$1/) {
+  if ($p{input} =~ s/^(-?\d{4})-(2[1-9]|3\d|4[01])$/$1/) {
     $p{self}{yeardivision} = $Biber::Constants::YEARDIVISIONS{$2};
   }
 
@@ -210,7 +211,7 @@ L<https://github.com/plk/biber/issues>.
 
 =head1 COPYRIGHT & LICENSE
 
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

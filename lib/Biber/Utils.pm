@@ -12,21 +12,23 @@ use constant {
 use Carp;
 use Encode;
 use File::Find;
+use IO::File;
 use File::Spec;
 use IPC::Cmd qw( can_run );
 use IPC::Run3; # This works with PAR::Packer and Windows. IPC::Run doesn't
+use Biber::CodePage qw ( :DEFAULT string_analysis );
 use Biber::Constants;
 use Biber::LaTeX::Recode;
 use Biber::Entry::Name;
-use Data::Uniqid qw ( suniqid );
 use Regexp::Common qw( balanced );
 use List::AllUtils qw( first );
 use Log::Log4perl qw(:no_extra_logdie_message);
+use Safe;
 use Scalar::Util qw(looks_like_number);
 use Text::Balanced qw(extract_bracketed);
 use Text::CSV;
 use Text::Roman qw(isroman roman2int);
-use Unicode::Normalize;
+use Unicode::Normalize qw( :DEFAULT checkNFC checkNFD );
 use Unicode::GCString;
 my $logger = Log::Log4perl::get_logger('main');
 
@@ -44,25 +46,76 @@ All functions are exported by default.
 
 =cut
 
-our @EXPORT = qw{ check_empty check_exists slurp_switchr slurp_switchw
-glob_data_file locate_data_file makenamesid makenameid stringify_hash
-normalise_string normalise_string_hash normalise_string_underscore
-normalise_string_sort normalise_string_label reduce_array remove_outer
-has_outer add_outer ucinit strip_nosort strip_nonamestring strip_noinit
-is_def is_undef is_def_and_notnull is_def_and_null is_undef_or_null
-is_notnull is_null normalise_utf8 inits join_name latex_recode_output
-filter_entry_options biber_error biber_warn ireplace imatch
-validate_biber_xml process_entry_options escape_label unescape_label
-biber_decode_utf8 out parse_date_start parse_date_end parse_date_range
-locale2bcp47 rangelen match_indices process_comment map_boolean parse_range
-parse_range_alt maploopreplace get_transliterator call_transliterator
-normalise_string_bblxml gen_initials join_name_parts split_xsv
-date_monthday tzformat expand_option_input strip_annotation
-appendstrict_check merge_entry_options process_backendin xdatarefout
-xdatarefcheck mssplit msfield };
+our @EXPORT = qw{ check_empty check_exists slurp_switchr slurp_switchw open_output
+  glob_data_file globU globU1 locate_data_file makenamesid makenameid stringify_hash
+  normalise_string normalise_string_hash normalise_string_underscore
+  normalise_string_sort normalise_string_label reduce_array remove_outer
+  has_outer add_outer ucinit strip_nosort strip_nonamestring strip_noinit
+  is_def is_undef is_def_and_notnull is_def_and_null is_undef_or_null
+  is_notnull is_null normalise_utf8 inits join_name latex_recode_output
+  filter_entry_options biber_error biber_warn ireplace imatch
+  validate_biber_xml process_entry_options escape_label unescape_label
+  biber_decode_utf8 out parse_date_start parse_date_end parse_date_range
+  locale2bcp47 rangelen match_indices process_comment
+  map_boolean parse_range parse_range_alt maploopreplace get_transliterator
+  call_transliterator normalise_string_bblxml gen_initials join_name_parts
+  split_xsv date_monthday tzformat expand_option_input strip_annotation
+  appendstrict_check merge_entry_options process_backendin xdatarefout
+  xdatarefcheck mssplit msfield};
 
 =head1 FUNCTIONS
 
+
+
+=head2 globU1
+
+  Like glob, but takes a Unicode string as its argument.
+
+=cut
+
+sub globU1 {
+    my $source = $_[0];
+    my @sources = map {decode_CS_system($_)} glob( encode_CS_system($source) );
+    return @sources;
+}
+
+=head2 globU
+
+  Like glob, but: (1) Takes a Unicode string as its argument, and (2) tries
+  NFC and NFD variants of the pattern, to give a useful approximation to a
+  normalization insensitive glob, which works when filenames are known to
+  be pure NFC or pure NFD.
+
+  This covers among others:
+
+=over 4
+
+=item *
+     Apple's HFS+ file system, where filenames are coerced to NFD, and filenames
+     \addbibresource[glob] are NFC (which is natural for keyboard entry, with
+     typical keyboard layouts).
+
+=item *
+
+  Similar situation on APFS where **some** (not all) programs made files with
+     NFD names even when user types in NFC.
+
+=item *
+
+  Related issues when transfer between OSs changes NF of filenames but not
+     of contents of files, e.g., .tex files.
+
+=back
+
+=cut
+
+sub globU {
+    my $source = $_[0];
+    my @sources = globU1($source);
+    if ( ! checkNFC($source) ) { push @sources, globU1( NFC($source) ); }
+    if ( ! checkNFD($source) ) { push @sources, globU1( NFD($source) ); }
+    return @sources;
+}
 
 
 =head2 glob_data_file
@@ -73,12 +126,21 @@ xdatarefcheck mssplit msfield };
 
 sub glob_data_file {
   my ($source, $globflag) = @_;
+  # Note: $source is a Unicode string, i.e., a decoded string,
+  #       and **not** an encoded byte string.
+  # Returned names in @sources must also be decoded.
   my @sources;
-
+$logger->trace(
+    "glob_data_file source:\n"
+    . string_analysis( '  ', $source )
+  );
   # No globbing unless requested. No globbing for remote datasources.
   if ($source =~ m/\A(?:http|ftp)(s?):\/\//xms or
       not _bool_norm($globflag)) {
     push @sources, $source;
+$logger->trace(
+      "glob_data_file result:\n".
+      string_analysis( '  ', join( ' ', @sources ) ) );
     return @sources;
   }
 
@@ -90,10 +152,12 @@ sub glob_data_file {
     require File::DosGlob;
     File::DosGlob->import('glob');
   }
-
-  push @sources, map {biber_decode_utf8($_)} glob NFC(qq("$source"));
+  push @sources, globU($source);
 
   $logger->info("Globbed data source '$source' to '" . join(',', @sources) . "'");
+$logger->trace(
+      "glob_data_file result:\n".
+      string_analysis( '  ', join( ' ', @sources ) ) );
   return @sources;
 }
 
@@ -108,9 +172,9 @@ sub slurp_switchr {
   my ($filename, $encoding) = @_;
   my $slurp;
   $encoding //= 'UTF-8';
-  if ($^O =~ /Win/ and not Biber::Config->getoption('winunicode')) {
+  if ($^O =~ /Win/ and not is_Unicode_system() ) {
     require Win32::Unicode::File;
-    my $fh = Win32::Unicode::File->new('<', NFC($filename));
+    my $fh = Win32::Unicode::File->new('<', $filename);
     $fh->binmode(":encoding($encoding)");
     # 100MB block size as the loop over the default 1MB block size seems to fail for
     # files > 1Mb
@@ -118,7 +182,14 @@ sub slurp_switchr {
     $fh->close;
   }
   else {
-    $slurp = File::Slurper::read_text($filename, $encoding);
+    # Decode the whole file at once: PerlIO's :encoding layer works in 1024-byte chunks
+    # and fails on (UTF-16) or mangles characters that straddle a chunk boundary
+    my $bytes = File::Slurper::read_binary($filename);
+    my $size = length($bytes);
+    $slurp = decode($encoding, $bytes, Encode::FB_CROAK);
+    # Some decoders (e.g. iso-2022-jp) stop at invalid input instead of croaking,
+    # leaving the rest in $bytes
+    die "invalid data at byte " . ($size - length($bytes)) . "\n" if length($bytes);
   }
   return \$slurp;
 }
@@ -132,16 +203,22 @@ sub slurp_switchr {
 
 sub slurp_switchw {
   my ($filename, $string) = @_;
-  if ($^O =~ /Win/ and not Biber::Config->getoption('winunicode')) {
+  if ($^O =~ /Win/ and not is_Unicode_system() ) {
     require Win32::Unicode::File;
-    my $fh = Win32::Unicode::File->new('>', NFC($filename));
+    my $fh = Win32::Unicode::File->new('>', $filename);
     $fh->binmode(':encoding(UTF-8)');
     $fh->write($string);
     $fh->flush;
     $fh->close;
   }
   else {
-    File::Slurper::write_text($filename, NFC($string));
+    # Not File::Slurper::write_text(), which warns about Unicode noncharacters
+    # (U+FDD0-U+FDEF, U+xFFFE, U+xFFFF) in its own scope. They are allowed in
+    # interchange (Unicode Corrigendum #9) and are written unchanged
+    no warnings 'nonchar';
+    open my $fh, '>:utf8', $filename or croak "Couldn't open $filename: $!";
+    print $fh $string or croak "Couldn't write to $filename: $!";
+    close $fh or croak "Couldn't write to $filename: $!";
   }
   return;
 }
@@ -160,7 +237,7 @@ sub slurp_switchw {
 =cut
 
 sub locate_data_file {
-  my $source = shift;
+  my ($source, $noerror) = @_;
   my $sourcepath = $source; # default if nothing else below applies
   my $foundfile;
 
@@ -232,7 +309,7 @@ sub locate_data_file {
       my $response = $ua->request($request, $tf->filename);
 
       unless ($response->is_success) {
-        biber_error("Could not fetch '$source' (HTTP code: " . $response->code. ")");
+        biber_error("Could not fetch '$source' (HTTP error: " . $response->status_line. ")");
       }
       $sourcepath = $tf->filename;
       # cache any remote so it persists and so we don't fetch it again
@@ -316,6 +393,7 @@ sub locate_data_file {
   }
 
   # Not found
+  return undef if $noerror; # caller reports it
   biber_error("Cannot find '$source'!")
 }
 
@@ -328,8 +406,11 @@ sub locate_data_file {
 
 sub file_exist_check {
   my $filename = shift;
-  if ($^O =~ /Win/ and not Biber::Config->getoption('winunicode')) {
+  if ($^O =~ /Win/ and not is_Unicode_system() ) {
     require Win32::Unicode::File;
+    if (Win32::Unicode::File::statW($filename)) {
+      return $filename;
+    }
     if (Win32::Unicode::File::statW(NFC($filename))) {
       return NFC($filename);
     }
@@ -338,6 +419,9 @@ sub file_exist_check {
     }
   }
   else {
+    if (-e "$filename") {
+      return $filename;
+    }
     if (-e NFC("$filename")) {
       return NFC("$filename");
     }
@@ -357,9 +441,9 @@ sub file_exist_check {
 
 sub check_empty {
   my $filename = shift;
-  if ($^O =~ /Win/ and not Biber::Config->getoption('winunicode')) {
+  if ($^O =~ /Win/ and not is_Unicode_system() ) {
     require Win32::Unicode::File;
-    return (Win32::Unicode::File::file_size(NFC($filename))) ? 1 : 0;
+    return (Win32::Unicode::File::file_size($filename)) ? 1 : 0;
   }
   else {
     return (-s $filename) ? 1 : 0;
@@ -374,9 +458,9 @@ sub check_empty {
 
 sub check_exists {
   my $filename = shift;
-  if ($^O =~ /Win/ and not Biber::Config->getoption('winunicode')) {
+  if ($^O =~ /Win/ and not is_Unicode_system() ) {
     require Win32::Unicode::File;
-    return Win32::Unicode::File::statW(NFC($filename)) ? 1 : 0;
+    return Win32::Unicode::File::statW($filename) ? 1 : 0;
   }
   else {
     return (-e $filename) ? 1 : 0;
@@ -467,7 +551,7 @@ sub latex_recode_output {
 
 sub strip_noinit {
   my $string = shift;
-  return '' unless $string; # Sanitise missing data
+  return '' unless length($string // ''); # Sanitise missing data (0 is data)
   return $string unless my $noinit = Biber::Config->getoption('noinit');
   foreach my $opt ($noinit->@*) {
     my $re = $opt->{value};
@@ -489,7 +573,7 @@ sub strip_noinit {
 sub strip_nosort {
   no autovivification;
   my ($string, $fieldname) = @_;
-  return '' unless $string; # Sanitise missing data
+  return '' unless length($string // ''); # Sanitise missing data (0 is data)
   return $string unless my $nosort = Biber::Config->getoption('nosort');
 
   my $restrings;
@@ -529,7 +613,7 @@ sub strip_nosort {
 sub strip_nonamestring {
   no autovivification;
   my ($string, $fieldname) = @_;
-  return '' unless $string; # Sanitise missing data
+  return '' unless length($string // ''); # Sanitise missing data (0 is data)
   return $string unless my $nonamestring = Biber::Config->getoption('nonamestring');
 
   my $restrings;
@@ -564,7 +648,7 @@ as this is needed to process compound names or label generation.
 
 sub normalise_string_label {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   my $nolabels = Biber::Config->getoption('nolabel');
   $str =~ s/\\[A-Za-z]+//g;    # remove latex macros (assuming they have only ASCII letters)
   # Replace ties with spaces or they will be lost
@@ -589,7 +673,7 @@ Control chars don't need to be stripped as they are completely ignorable in DUCE
 sub normalise_string_sort {
   my $str = shift;
   my $fieldname = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   # First strip nosort REs
   $str = strip_nosort($str, $fieldname);
   # Then replace ties with spaces or they will be lost
@@ -610,7 +694,7 @@ Some string normalisation for bblxml output
 
 sub normalise_string_bblxml {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   $str =~ s/\\[A-Za-z]+//g; # remove latex macros (assuming they have only ASCII letters)
   $str =~ s/\{([^\{\}]+)\}/$1/g; # remove pointless braces
   $str =~ s/~/ /g; # replace ties with spaces
@@ -665,7 +749,7 @@ sub normalise_string_common {
 
 sub normalise_string_hash {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   $str =~ s/\\(\p{L}+)\s*/$1:/g; # remove tex macros
   $str =~ s/\\([^\p{L}])\s*/ord($1).':'/ge; # remove accent macros like \"a
   $str =~ s/[\{\}~\.\s]+//g; # Remove braces, ties, dots, spaces
@@ -680,7 +764,7 @@ sub normalise_string_hash {
 
 sub normalise_string_underscore {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   $str =~ s/([^\\])~/$1 /g; # Foo~Bar -> Foo Bar
   $str = normalise_string($str);
   $str =~ s/\s+/_/g;
@@ -695,7 +779,7 @@ sub normalise_string_underscore {
 
 sub escape_label {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   $str =~ s/([_\^\$\#\%\&])/\\$1/g;
   $str =~ s/~/{\\textasciitilde}/g;
   $str =~ s/>/{\\textgreater}/g;
@@ -712,7 +796,7 @@ sub escape_label {
 
 sub unescape_label {
   my $str = shift;
-  return '' unless $str; # Sanitise missing data
+  return '' unless length($str // ''); # Sanitise missing data (0 is data)
   $str =~ s/\\([_\^\$\~\#\%\&])/$1/g;
   $str =~ s/\{\\textasciitilde\}/~/g;
   $str =~ s/\{\\textgreater\}/>/g;
@@ -994,13 +1078,15 @@ sub stringify_hash {
 =cut
 
 sub normalise_utf8 {
-  if (defined(Biber::Config->getoption('input_encoding')) and
-      Biber::Config->getoption('input_encoding') =~ m/\Autf-?8\z/xmsi) {
-    Biber::Config->setoption('input_encoding', 'UTF-8');
-  }
-  if (defined(Biber::Config->getoption('output_encoding')) and
-      Biber::Config->getoption('output_encoding') =~ m/\Autf-?8\z/xmsi) {
-    Biber::Config->setoption('output_encoding', 'UTF-8');
+  foreach my $opt ('input_encoding', 'output_encoding') {
+    my $enc = Biber::Config->getoption($opt);
+    next unless defined($enc);
+    if ($enc =~ m/\Autf-?8\z/xmsi) {
+      Biber::Config->setoption($opt, 'UTF-8');
+    }
+    elsif (not find_encoding($enc)) {
+      biber_error("Unknown encoding '$enc' for option '$opt'");
+    }
   }
 }
 
@@ -1084,37 +1170,48 @@ sub imatch {
   else {
     $val_match = qr/$val_match/;
   }
-  if ($negmatch) {# "!~" doesn't work here as we need an array returned
-    return $value =~ m/$val_match/xmsg ? () : (1);
+  # On success, return a true list for later steps: for a match, the whole of the
+  # first match and then its captures (so that $0 is the whole match and $N is
+  # capture N), for a non-match just an empty "whole match"
+  my @res;
+  my $matched = $value =~ m/$val_match/xms;
+  if ($negmatch) {
+    @res = ('') unless $matched;
   }
-  else {
-    return $value =~ m/$val_match/xmsg;
+  elsif ($matched) {
+    @res = ($&, map {defined($-[$_]) ? substr($value, $-[$_], $+[$_] - $-[$_]) : undef} 1 .. $#-);
   }
+  return wantarray ? @res : scalar(@res);
 }
 
 
 =head2 ireplace
 
-    Do an interpolating match/replace using a match RE, replacement RE
+    Do a relatively safe interpolating match/replace using a match RE, replacement RE
     and string passed in as variables
 
 =cut
 
 sub ireplace {
-  my ($value, $val_match, $val_replace, $ci) = @_;
-  return $value unless $val_match;
-  if ($ci) {
-    $val_match = qr/$val_match/i;
-  }
-  else {
-    $val_match = qr/$val_match/;
-  }
-  # Tricky quoting because of later evals
-  $val_replace = '"' . $val_replace . '"';
-  $value =~ s/$val_match/$val_replace/eegxms;
-  return $value;
-}
+    my ($value, $val_match, $val_replace, $ci) = @_;
+    return $value unless length $val_match;
+    $val_match = $ci ? qr/$val_match/i : qr/$val_match/;
 
+    my $cpt = Safe->new;
+    $cpt->permit_only(qw(:default));
+    $value =~ s{$val_match}{
+        my $orig = $&;
+        my $r = $cpt->reval(qq{"$val_replace"});
+        if ($@) {
+          biber_warn("Cannot use sourcemap replacement '$val_replace' for '$orig', leaving it unchanged: $@");
+          $orig;
+        }
+        else {
+          $r;
+        }
+      }egxms;
+    return $value;
+}
 
 =head2 validate_biber_xml
 
@@ -1127,7 +1224,7 @@ sub validate_biber_xml {
   require XML::LibXML;
 
   # Set up XML parser
-  my $xmlparser = XML::LibXML->new();
+  my $xmlparser = XML::LibXML->new(%XML_PARSER_SAFE);
   $xmlparser->line_numbers(1); # line numbers for more informative errors
 
   # Set up schema
@@ -1346,8 +1443,11 @@ sub parse_date_range {
   }
 
   my $unspec;
-  if ($sd =~ /X/) {# ISO8601-2 4.3 unspecified format
-    ($sd, $sep, $ed, $unspec) = parse_date_unspecified($sd);
+  if (defined($sd) and $sd =~ /X/) {# ISO8601-2 4.3 unspecified format
+    # Unsupported patterns are left to fail as invalid dates
+    if (my @range = parse_date_unspecified($sd)) {
+      ($sd, $sep, $ed, $unspec) = @range;
+    }
   }
   # Set start date unknown flag
   if ($sep and not $sd) {
@@ -1408,6 +1508,8 @@ sub parse_date_unspecified {
   elsif ($d =~ m/^(\d{4})\p{Dash}XX\p{Dash}XX$/) {
     return ("${1}-01-01", '/', "${1}-12-31", 'dayinyear');
   }
+  # Unsupported pattern
+  return;
 }
 
 
@@ -1506,7 +1608,56 @@ sub biber_decode_utf8 {
 
 sub out {
   my ($fh, $string) = @_;
-  print $fh NFC($string);# Unicode NFC boundary
+  no warnings 'nonchar'; # noncharacters are written unchanged
+  if (my $enc = ${*$fh}{biber_output_encoding}) { # see open_output()
+    print $fh encode($enc, NFC($string), Encode::FB_PERLQQ | Encode::WARN_ON_ERR | Encode::LEAVE_SRC);
+  }
+  else {
+    print $fh NFC($string);# Unicode NFC boundary
+  }
+}
+
+=head2 open_output
+
+  Open an output target ('-' for STDOUT, a scalar ref, or a file name as a byte string)
+  for writing in encoding $enc. Encodings other than UTF-8 are not done with a PerlIO
+  :encoding layer, which mangles characters straddling its 1024-byte buffer: the handle
+  is opened raw and out() encodes each string instead.
+
+=cut
+
+sub open_output {
+  my ($target, $enc) = @_;
+  my $layer = '';
+  my $encode;
+  if ($enc) {
+    if (lc(find_encoding($enc)->name) =~ m/\Autf-?8/) {
+      # Not :encoding(UTF-8): Encode's strict UTF-8 encoder refuses noncharacters
+      # (U+FDD0-U+FDEF, U+xFFFE, U+xFFFF), which the layer then writes as the text \x{FDD0}
+      $layer = ':utf8';
+    }
+    else {
+      $layer = ':raw';
+      $encode = $enc;
+    }
+  }
+  my $fh;
+  if (not ref($target) and $target eq '-') {
+    $fh = IO::File->new('>-') or return undef;
+    $fh->binmode($layer) if $layer;
+  }
+  else {
+    $fh = IO::File->new($target, ">$layer") or return undef;
+  }
+  if ($encode) {
+    # UTF-16/32 without a byte order would get a BOM from every encode() call
+    if (find_encoding($encode)->name =~ m/\AUTF-(?:16|32)\z/i) {
+      print $fh encode($encode, '');# just the BOM
+      $encode = find_encoding($encode)->name . 'BE';
+    }
+    ${*$fh}{biber_output_encoding} = $encode;
+  }
+  return $fh;
 }
 
 =head2 process_comment
@@ -1581,7 +1732,7 @@ sub rangelen {
           my @m = reverse split(//,$m);
           my @n = reverse split(//,$n);
           for (my $i=0;$i<=$#m;$i++) {
-            next if $n[$i];
+            next if defined $n[$i];
             $n[$i] = $m[$i];
           }
           $n = join('', reverse @n);
@@ -1689,16 +1840,20 @@ sub parse_range_alt {
 
 =cut
 
+# $MAPUNIQ values come from a counter, not the clock, so that the output
+# doesn't change between runs
+my $MAPUNIQCOUNT = 0;
+
 sub maploopreplace {
   # $MAPUNIQVAL is lexical here
   no strict 'vars';
   my ($string, $maploop) = @_;
   return undef unless defined($string);
-  return $string unless $maploop;
-  $string =~ s/\$MAPLOOP/$maploop/g;
+  # $MAPLOOP only has a value inside map_foreach, $MAPUNIQ can be used anywhere
+  $string =~ s/\$MAPLOOP/$maploop/g if defined($maploop);
   $string =~ s/\$MAPUNIQVAL/$MAPUNIQVAL/g;
   if ($string =~ m/\$MAPUNIQ/) {
-    my $MAPUNIQ = suniqid;
+    my $MAPUNIQ = 'mapuniq' . ++$MAPUNIQCOUNT;
     $string =~ s/\$MAPUNIQ/$MAPUNIQ/g;
     $MAPUNIQVAL = $MAPUNIQ;
   }
@@ -1713,8 +1868,16 @@ sub maploopreplace {
 
 =cut
 
+my %TRANSLITERATORS; # cache, so that each pair is set up (and warned about) only once
+
 sub get_transliterator {
   my ($target, $from, $to) = map {lc} @_;
+  return $TRANSLITERATORS{"$from\x{10FFFD}$to"} if exists($TRANSLITERATORS{"$from\x{10FFFD}$to"});
+  return $TRANSLITERATORS{"$from\x{10FFFD}$to"} = _get_transliterator($target, $from, $to);
+}
+
+sub _get_transliterator {
+  my ($target, $from, $to) = @_;
   my @valid_from = ('iast', 'russian');
   my @valid_to   = ('devanagari', 'ala-lc', 'bgn/pcgn-standard');
   unless (first {$from eq $_} @valid_from and
@@ -1950,7 +2113,7 @@ L<https://github.com/plk/biber/issues>.
 
 =head1 COPYRIGHT & LICENSE
 
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

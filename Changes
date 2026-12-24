@@ -1,5 +1,73 @@
 Revision history for Biber
-
+2.25 (2027-)
+       * Misc bug fixes
+       * XML remove execution bug fix
+2.24 (2026-11)
+       * **INCOMPATIBLE CHANGE** - in sorting, labelyear, labelmonth and
+         labelday now sort as numbers (they sorted as strings), and in a
+         numeric sort column, fallback items which are not numbers (eg. the
+         title in \field{year}\field{title}) now sort as strings among
+         themselves after the numbers (before, they all tied).
+2.23   (2026-11)
+       * Config file fix - noinits->noinit nolabels->nolabel and these both only
+         contain "<option>" params now, in line with the other similar options.
+       * New option --dieonwarning (also in the config file): biber runs to
+         completion as usual but exits with status 1 if there were any
+         warnings (errors still give status 2).
+       * Requires Text::BibTeX 1.00. Text::BibTeX errors and warnings are
+         now collected as error objects instead of by redirecting STDERR to
+         a temporary file, and are reported with the name of the original
+         data source and line numbers in it (rather than those of the
+         preprocessed temporary file). Name and list warnings now also have
+         file and line information.
+       * Perl warnings that used to be hidden by the STDERR redirection
+         are no longer hidden; several such undefined value warnings fixed.
+       * Entries with a BibTeX format name that has no family part (eg.
+         ", M.F.") are now skipped with a warning (Text::BibTeX also warns
+         about such names, with the file and line). Extended format names
+         with custom name parts need not have a family part.
+       * Sourcemap steps that match an entry type without a type target no
+         longer blank the entry type.
+       * Fixed @string entries with more than one macro not being re-read
+         correctly after LaTeX decoding.
+       * PAR build scripts no longer link libbtparse (it is part of the
+         Text::BibTeX module now).
+       * The "too many commas" check for BibTeX format names only counts
+         commas outside braces, so "{Doe, Inc.}, J, Jr" is accepted and
+         "{Doe}, J, K, {L}" is an error. Entries with names with consecutive
+         commas (eg. "Smith,, John" or "Doe, , John") are skipped with a
+         warning instead of an error.
+       * **INCOMPATIBLE CHANGE** - in sourcemaps, the captures $1, $2 etc.
+         used in later steps after a match step are now the parenthesised
+         groups of the first match only, and $0 is the whole match. Before,
+         the captures of all matches were numbered one after the other, so
+         that e.g. $2 could be the first group of the second match, and $0 was
+         the last capture. Maps which relied on this need to be changed.
+       * The values of $MAPUNIQ in sourcemaps are now "mapuniq1", "mapuniq2"
+         etc. instead of random strings, so that the .bbl is the same in every
+         run with the same input.
+       * A --configfile which doesn't exist is now an error (exit status 2).
+         Before, it was silently ignored and the default config file search
+         was used instead.
+       * In tool mode, options set in the user's config file (e.g. useprefix,
+         maxbibnames or the "tool" sorting template) are no longer overwritten
+         by biber's hard-coded biblatex option defaults.
+       * A datamodel in the biber config file is used again outside tool mode
+         (it was ignored since 2.15), and its constraints now apply to the
+         entry types they are given for, instead of to those of the first
+         constraints block of the default data model.
+2.22   (2025-08)
+       * Fixed security issues with evals
+2.21   (2025-07)
+       * **INCOMPATIBLE CHANGE** - the 'collate-options' option no longer
+         accepts a single string in perl hash notation as value. It now requires
+         the option to be used once per collate option in a more standardised
+         format, due to a code injection vulnerability. For example, instead of e.g:
+         --collate-options="level => 4, variable => 'non-ignorable'", the format
+         is: --collate-options level=4 --collate-options variable='non-ignorable'
+       * Support for 32-bit Windows has been discontinued.
+       * Improved Unicode support for Windows (thanks to John Collins)
+       * Misc bug fixes
 2.20   (2024-03)
        * Added new option settings `minyearinit` and `minyearfull` for
          `uniquename`

@@ -3,6 +3,9 @@
 use v5.24;
 use strict;
 use warnings;
+use utf8;
+use FindBin;
+use lib $FindBin::RealBin;
 
 use constant {
   EXIT_OK => 0,
@@ -14,16 +17,20 @@ use IPC::Cmd qw( can_run run );
 use Log::Log4perl qw(:no_extra_logdie_message);
 use Log::Log4perl::Level;
 use POSIX qw(strftime);
+
 use Biber;
 use Biber::Utils;
+use Biber::CodePage qw( :DEFAULT );
 use Encode;
+
 use File::Spec;
 use Pod::Usage;
 use List::AllUtils qw( first );
 use Unicode::Normalize qw(NFC);
 
 use Getopt::Long qw/:config no_ignore_case/;
-my $opts = {};
+my %collateoptions = (); # This is a special case
+my $opts = {'collate_options' => \%collateoptions};
 GetOptions(
            $opts,
            'annotation_marker|annotation-marker=s',
@@ -39,12 +46,13 @@ GetOptions(
            'debug|D',
            'decodecharsset=s',
            'dieondatamodel',
+           'dieonwarning|die-on-warning',
            'fastsort|f', # does nothing now
            'fixinits',
            'glob_datasources|glob-datasources',
            'help|h|?',
            'input_directory|input-directory=s',
-           'input_encoding|input-encodinge=s',
+           'input_encoding|input-encoding|e=s',
            'input_format|input-format=s',
            'isbn10',
            'isbn13',
@@ -131,6 +139,15 @@ GetOptions(
           ) or pod2usage(-verbose => 0,
                          -exitval => EXIT_ERROR);
 
+# Since biber 2.21, collation options are given as --collate-options key=value, once
+# per option. Reject the old "key => value" syntax instead of silently ignoring it.
+foreach my $k (keys %collateoptions) {
+  unless ($k =~ /\A\w+\z/) {
+    say STDERR "Biber: Invalid collation option '$k=$collateoptions{$k}': use --collate-options key=value, once for each option";
+    exit EXIT_ERROR;
+  }
+}
+
 # verbose > 1 uses external perldoc, this doesn't work with PAR::Packer binaries
 # so use "-noperldoc" to use built-in POD::Text
 if (exists $opts->{'help'}) {
@@ -168,12 +185,6 @@ if (exists $opts->{tool_config}) {
 unless (@ARGV) {
   pod2usage(-verbose => 0,
             -exitval => EXIT_ERROR);
-}
-
-# Make sure ARGV is decoded UTF8 as this is important on Windows when using
-# the Windows 10 1803+ UTF8 system locale option
-if ($opts->{winunicode}) {
-  @ARGV = map {decode('UTF-8', $_)} @ARGV;
 }
 
 # normalise bcp47 tag case
@@ -266,8 +277,8 @@ if (exists($opts->{tool}) and
 # Check output-format value
 if (exists($opts->{tool}) and
     exists($opts->{output_format}) and
-    $opts->{output_format} !~ /\A(?:bibtex|biblatexml|bibjson)\z/xms) {
-    say STDERR "Biber: Output format in tool mode must be one of 'bibtex', 'biblatexml' or 'bibjson'";
+    $opts->{output_format} !~ /\A(?:bibtex|biblatexml)\z/xms) {
+    say STDERR "Biber: Output format in tool mode must be one of 'bibtex' or 'biblatexml'";
     exit EXIT_ERROR;
 }
 
@@ -292,10 +303,6 @@ if (exists($opts->{output_indent}) and $opts->{output_indent} !~ /^\d+t?$/) {
   say STDERR "Biber: Invalid non-numeric argument for 'output_indent' option!";
   exit EXIT_ERROR;
 }
-if (exists($opts->{output_fieldcase}) and $opts->{output_fieldcase} !~ /^(?:upper|lower|title)$/i) {
-  say STDERR "Biber: Invalid argument for 'output_fieldcase' option - must be one of 'upper', 'lower' or 'title'!";
-  exit EXIT_ERROR;
-}
 
 # Check input_format option
 if (exists($opts->{input_format}) and not exists($opts->{tool}) ) {
@@ -312,6 +319,15 @@ if (exists($opts->{input_format}) and
 # Create Biber object, passing command-line options
 my $biber = Biber->new($opts->%*);
 
+# Check output_fieldcase only now, as it can also be set in the config file, and
+# normalise its case as the output code compares it case-sensitively
+my $fieldcase = Biber::Config->getoption('output_fieldcase') // '';
+unless ($fieldcase =~ /^(?:upper|lower|title)$/i) {
+  say STDERR "Biber: Invalid argument for 'output_fieldcase' option - must be one of 'upper', 'lower' or 'title'!";
+  exit EXIT_ERROR;
+}
+Biber::Config->setoption('output_fieldcase', lc($fieldcase));
+
 # get the logger object
 my $logger  = Log::Log4perl::get_logger('main');
 my $screen  = Log::Log4perl::get_logger('screen');
@@ -325,36 +341,33 @@ $logfile->info("=== $time_string");
 my $bcf = Biber::Config->getoption('bcf');
 
 if (Biber::Config->getoption('output_file')) {
-  $outfile = Biber::Config->getoption('output_file')
+  $outfile = decode_CS_system( Biber::Config->getoption('output_file') );
 }
 else {
   if (Biber::Config->getoption('tool')) {
     if (Biber::Config->getoption('output_format') eq 'bibtex') { # tool .bib output
-      $outfile = $ARGV[0] =~ s/\.[^.]+$/_bibertool.bib/r;
+      $outfile = $ARGV[0] =~ s/(?:\.[^.\/\\]*)?\z/_bibertool.bib/r;
     }
     elsif (Biber::Config->getoption('output_format') eq 'biblatexml') { # tool .blxtxml output
-      $outfile = $ARGV[0] =~ s/\.[^.]+$/_bibertool.bltxml/r;
-    }
-    elsif (Biber::Config->getoption('output_format') eq 'bibjson') { # bibjson output
-      $outfile = $ARGV[0] =~ s/\.[^.]+$/_bibertool.json/r;
+      $outfile = $ARGV[0] =~ s/(?:\.[^.\/\\]*)?\z/_bibertool.bltxml/r;
     }
   }
   else {
     if (Biber::Config->getoption('output_format') eq 'bibtex') { # bibtex output
-      $outfile = $bcf =~ s/\..+$/_biber.bib/r;
+      $outfile = $bcf =~ s/(?:\.[^.\/\\]*)?\z/_biber.bib/r;
     }
     elsif (Biber::Config->getoption('output_format') eq 'bbl') { # bbl output
       $outfile = $bcf =~ s/bcf$/bbl/r;
     }
     else {
-      say "output_format option '" . Biber::Config->getoption('output_format') . "' only makes sense in tool mode (--tool)";
-      exit EXIT_ERROR;
+      biber_error("output_format option '" . Biber::Config->getoption('output_format') . "' only makes sense in tool mode (--tool)");
     }
   }
 }
 
 # Set the .bbl path to the output dir, if specified
-if (my $outdir = Biber::Config->getoption('output_directory')) {
+my $outdir = Biber::Config->getoption('output_directory');
+if ($outdir and $outfile ne '-') { # '-' is STDOUT
   my (undef, undef, $file) = File::Spec->splitpath($outfile);
   $outfile = File::Spec->catfile($outdir, $file)
 }
@@ -369,7 +382,9 @@ my $biberoutput = $biber->get_output_obj;
 
 # Set the output filename and get ref to output object This has to come
 # before .bcf parsing so that we can detect .bcf parsing errors
-# early and clean up
+# early and clean up. Check the encodings first as this opens the output with the
+# output encoding given so far
+normalise_utf8();
 $biberoutput->set_output_target_file($outfile);
 
 # Fake some necessary .bcf parts if in tool mode
@@ -480,9 +495,9 @@ several times for different refsections.
 
 =item B<--collate-options|-c [options]>
 
-Options to pass to the C<Unicode::Collate> object used for sorting
-(default is 'level => "4", variable => "non-ignorable"').
-See C<perldoc Unicode::Collate> for details.
+Options to pass to the C<Unicode::Collate> object used for sorting (default is
+"--collate-options level=4 --collate-options variable='non-ignorable'"). See
+C<perldoc Unicode::Collate> for details.
 
 =item B<--configfile|-g [file]>
 
@@ -534,6 +549,13 @@ Turn on debugging for C<biber>.
 
 Exit immediately with error if using C<--validate-datamodel> and a datamodel validation
 error is found. Default is to warn and continue.
+
+=item B<--dieonwarning>
+
+Treat warnings as failures: biber runs to completion as usual (writing its
+output and reporting all warnings), but exits with status 1 if there were any
+warnings. This is useful for checking data in scripts and automated builds.
+Errors still take precedence and give exit status 2.
 
 =item B<--fixinits>
 
@@ -847,7 +869,7 @@ As B<--xdatasep> but for tool mode output. Default is '-'.
 
 =item B<--output-xname>
 
-When output is a .bib BibTeX file in tool mode, whether to output names the
+When output is a .bib BibTeX file in tool mode, whether to output names in the
 eXtended BibTeX name field format.
 
 =item B<--output-xnamesep=[sep]>
@@ -897,7 +919,7 @@ to find the CA certs.
 =item B<--ssl-noverify-host>
 
 Turn off host verification when using HTTPS to fetch remote data sources.
-You may need this if the SSL certificate is self-signed for example.
+You may need this if the SSL certificate is self-signed, for example.
 
 =item B<--strip-comments>
 
@@ -1019,7 +1041,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

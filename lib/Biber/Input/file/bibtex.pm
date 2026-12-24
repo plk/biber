@@ -25,7 +25,6 @@ use Biber::Config;
 use Encode;
 use File::Spec;
 use File::Slurper;
-use File::Temp;
 use Log::Log4perl qw(:no_extra_logdie_message);
 use List::AllUtils qw( :all );
 use Scalar::Util qw(looks_like_number);
@@ -125,9 +124,11 @@ sub extract_entries {
   }
 
   # Check for files with no macros - they also confuse btparse
+  # ascii input is read as UTF-8 (as in preprocess_file), so check it as UTF-8 here too
   my $tbuf;
-  unless (eval {$tbuf = slurp_switchr($filename, $encoding)->$*}) {
-    biber_error("Data file '$filename' cannot be read in encoding '$encoding': $@");
+  my $cenc = $encoding eq 'ascii' ? 'UTF-8' : $encoding;
+  unless (eval {$tbuf = slurp_switchr($filename, $cenc)->$*}) {
+    biber_error("Data file '$filename' cannot be read in encoding '$cenc': $@");
   }
   unless ($tbuf =~ m/\@/) {
     biber_warn("Data source '$filename' contains no BibTeX entries/macros, ignoring");
@@ -153,24 +154,22 @@ sub extract_entries {
     }
   }
 
-  # Text::BibTeX can't be controlled by Log4perl so we have to do something clumsy
-  # We can't redirect STDERR to a variable as libbtparse doesn't use PerlIO, just stdio
-  # so it doesn't understand this. It does understand normal file redirection though as
-  # that's standard stdio.
-  # The Log4Perl setup outputs only to STDOUT so redirecting all STDERR like this is
-  # ok since only libbtparse will be writing there
-  # Don't do this if we are debugging or tracing because some errors in libbtparse cause
-  # sudden death and can't be output as the read/output of the saved STDERR is never reached.
-  # so, if debugging/tracing, output STDERR errors immediately.
-  my $tberr;
-  my $tberr_name;
-  unless ($logger->is_debug() or $logger->is_trace()) {
-    $tberr = File::Temp->new(TEMPLATE => 'biber_Text_BibTeX_STDERR_XXXXX',
-                             DIR      => $Biber::MASTER->biber_tempdir);
-    $tberr_name = $tberr->filename;
-    open OLDERR, '>&', \*STDERR;
-    open STDERR, '>', $tberr_name;
-  }
+  # Collect Text::BibTeX errors and warnings (Text::BibTeX::Error objects,
+  # which carry the file name, line number and message) instead of letting
+  # Text::BibTeX print them, so that they go through the biber logger.
+  # They are reported once the data source has been read, except for fatal
+  # errors (misuse of the library), which are reported immediately.
+  my @tberrors;
+  local $Text::BibTeX::Error::Handler = sub {
+    my $err = shift;
+    if ($err->is_fatal) {
+      biber_error("BibTeX subsystem: " . $err->as_string);
+    }
+    if ($logger->is_debug()) {# performance tune
+      $logger->debug("BibTeX subsystem: " . $err->as_string);
+    }
+    push @tberrors, $err;
+  };
 
   # Increment the number of times each datafile has been referenced
   # For example, a datafile might be referenced in more than one section.
@@ -196,8 +195,12 @@ sub extract_entries {
       $logger->debug("All citekeys will be used for section '$secnum'");
     }
 
-    # Loop over all entries, creating objects
-    while (my ($key, $entry) = each $cache->{data}{$filename}->%*) {
+    # Loop over all entries, creating objects. In file order, not hash order, so
+    # that sourcemaps (e.g. $MAPUNIQ keys) give the same result on every run
+    # (A copy, as create_entry failures are removed from orig_key_order below)
+    my @keys = map {"$_"} uniq (($cache->{orig_key_order}{$filename} // [])->@*);
+    foreach my $key (@keys) {
+      my $entry = $cache->{data}{$filename}{$key};
 
       # Record a key->datasource name mapping for error reporting
       $section->set_keytods($key, $filename);
@@ -211,8 +214,8 @@ sub extract_entries {
     # Loop over all aliases, creating data in section object
     # Since this is allkeys, we are guaranteed that the real entry for the alias
     # will be available
-    while (my ($alias, $key) = each $cache->{data}{citekey_aliases}->%*) {
-      $section->set_citekey_alias($alias, $key);
+    foreach my $alias (sort keys $cache->{data}{citekey_aliases}->%*) {
+      $section->set_citekey_alias($alias, $cache->{data}{citekey_aliases}{$alias});
     }
 
     # If allkeys, push all bibdata keys into citekeys (if they are not already there).
@@ -260,7 +263,7 @@ sub extract_entries {
             # if create entry returns false, remove the key from the cache and section
             $section->del_citekey($wanted_key);
             $cache->{orig_key_order}{$filename}->@* = grep {$wanted_key ne $_} $cache->{orig_key_order}{$filename}->@*;
-            biber_warn("Entry with key '$wanted_key' in section '$secnum' is cited and found but not created (likely due to sourcemap)");
+            biber_warn("Entry with key '$wanted_key' in section '$secnum' is cited and found but not created");
           }
         }
         # found a key, remove it from the list of keys we want
@@ -278,12 +281,16 @@ sub extract_entries {
         unless ($section->bibentries->entry_exists($rk)) {
           if (my $entry = $cache->{data}{GLOBALDS}{$rk}) {# Look in cache of all datasource keys
             unless (create_entry($rk, $entry, $filename, $smaps, \@rkeys)) {
-              # if create entry returns false, remove the key from the cache
+              # if create entry returns false, remove the key from the cache and
+              # the alias and citekey from the section. The alias must go first as
+              # has_citekey() resolves aliases and so del_citekey() would otherwise
+              # look for the real key and leave the alias cited
+              $section->del_citekey_alias($wanted_key);
               $section->del_citekey($wanted_key);
               $cache->{orig_key_order}{$filename}->@* = grep {$rk ne $_} $cache->{orig_key_order}{$filename}->@*;
-            biber_warn("Entry with key '$rk' in section '$secnum' is cited and found but not created (likely due to sourcemap)");
+              biber_warn("Entry with key '$rk' in section '$secnum' is cited and found but not created");
             }
-            if ($section->has_cited_citekey($wanted_key)) {
+            elsif ($section->has_cited_citekey($wanted_key)) {
               $section->add_citekeys($rk);
             }
           }
@@ -303,31 +310,18 @@ sub extract_entries {
     }
   }
 
-  unless ($logger->is_debug() or $logger->is_trace()) {
-    open STDERR, '>&', \*OLDERR;
-    close OLDERR;
-
-    # Put any Text::BibTeX errors into the biber warnings/errors collections
-    # We are parsing the libbtparse library error/warning strings a little here
-    # This is not so bad as they have a clean structure (see error.c in libbtparse)
-    open my $tbe, '<', $tberr_name;
-    while (<$tbe>) {
-      next if /overriding\sexisting\sdefinition\sof\smacro/; # ignore macro redefs
-      if (/error:/) {
-        chomp;
-        if (/skipping\sto\snext\s"\@"/) {
-          biber_error("BibTeX subsystem: $_");
-        }
-        else {
-          biber_error("BibTeX subsystem: $_");
-        }
-      }
-      elsif (/warning:/) {
-        chomp;
-        biber_warn("BibTeX subsystem: $_");
-      }
+  # Put any Text::BibTeX errors into the biber warnings/errors collections.
+  # Their string form is "file, line N, warning: message" (with the
+  # original data source file name and line number)
+  foreach my $err (@tberrors) {
+    next if $err->is_fatal; # already reported
+    next if $err->message =~ /^overriding existing definition of macro/; # ignore macro redefs
+    if ($err->severity eq 'error') {
+      biber_error("BibTeX subsystem: " . $err->as_string);
     }
-    close($tbe);
+    elsif ($err->severity eq 'warning') {
+      biber_warn("BibTeX subsystem: " . $err->as_string);
+    }
   }
 
   # Only push the preambles from the file if we haven't seen this data file before
@@ -338,8 +332,9 @@ sub extract_entries {
 
   # Save comments if in tool mode
   if (Biber::Config->getoption('tool')) {
-    if ($cache->{comments}{$filename}) {
-      $Biber::MASTER->{comments} = $cache->{comments}{$filename};
+    # Keep the comments of every data file, but each file only once
+    if ($cache->{counts}{$filename} < 2 and $cache->{comments}{$filename}) {
+      push(($Biber::MASTER->{comments} //= [])->@*, $cache->{comments}{$filename}->@*);
     }
   }
 
@@ -418,15 +413,20 @@ sub create_entry {
         my @imatches; # For persisting parenthetical matches over several steps
 
         # Set up any mapping foreach loop
-        my @maploop = ('');
+        my @maploop = (undef);
         if (my $foreach = $map->{map_foreach}) {
           if (my $dslist = $DATAFIELD_SETS{fc($foreach)}) { # datafield set list
             @maploop = $dslist->@*;
           }
           # casefold here as the field name does not come from Text::BibTeX so it might not be
           # valid in the case found in the mapping
-          elsif (my $felist = $entry->get(encode('UTF-8', NFC(fc($foreach))))) { # datafield
+          # A field the entry has, even if it is not in the data model (e.g. a
+          # temporary field set in an earlier map)
+          elsif (defined(my $felist = $entry->get(encode('UTF-8', NFC(fc($foreach)))))) {
             @maploop = split(/\s*,\s*/, $felist);
+          }
+          elsif ($dm->is_field(fc($foreach))) { # datafield the entry doesn't have, no loop
+            @maploop = ();
           }
           else { # explicit CSV
             @maploop = split(/\s*,\s*/, $foreach);
@@ -443,6 +443,11 @@ sub create_entry {
               if ($logger->is_debug()) { # performance tune
                 $logger->debug("Source mapping (type=$level, key=$key): Ignoring entry completely");
               }
+              # Entries created by earlier steps are still created as their keys
+              # may already have been added to the section
+              while (my ($k, $e) = each %newentries) {
+                _create_entry($k, $e);
+              }
               return 0;         # don't create an entry at all
             }
 
@@ -451,7 +456,7 @@ sub create_entry {
               # Now re-instate any unescaped $1 .. $9 to get round these being
               # dynamically scoped and being null when we get here from any
               # previous map_match
-              $newkey =~ s/(?<!\\)\$(\d)/$imatches[$1-1]/ge;
+              $newkey =~ s/(?<!\\)\$(\d)/$imatches[$1] \/\/ ''/ge;
 
               my $newentrytype;
               unless ($newentrytype = maploopreplace($step->{map_entry_newtype}, $maploop)) {
@@ -492,7 +497,7 @@ sub create_entry {
               # Now re-instate any unescaped $1 .. $9 to get round these being
               # dynamically scoped and being null when we get here from any
               # previous map_match
-              $clonekey =~ s/(?<!\\)\$(\d)/$imatches[$1-1]/ge;
+              $clonekey =~ s/(?<!\\)\$(\d)/$imatches[$1] \/\/ ''/ge;
 
               if ($logger->is_debug()) { # performance tune
                 $logger->debug("Source mapping (type=$level, key=$key): cloning entry with new key '$clonekey'");
@@ -528,7 +533,7 @@ sub create_entry {
               # Now re-instate any unescaped $1 .. $9 to get round these being
               # dynamically scoped and being null when we get here from any
               # previous map_match
-              $etargetkey =~ s/(?<!\\)\$(\d)/$imatches[$1-1]/ge;
+              $etargetkey =~ s/(?<!\\)\$(\d)/$imatches[$1] \/\/ ''/ge;
 
               unless ($etarget = $newentries{$etargetkey}) {
                 biber_warn("Source mapping (type=$level, key=$key): Dynamically created entry target '$etargetkey' does not exist skipping step ...");
@@ -561,11 +566,13 @@ sub create_entry {
               }
               # Change entrytype if requested
               $last_type = $etarget->type;
-              my $t = fc(maploopreplace($step->{map_type_target}, $maploop));
-              if ($logger->is_debug()) { # performance tune
-                $logger->debug("Source mapping (type=$level, key=$etargetkey): Changing entry type from '$last_type' to $t");
+              if (defined(my $tt = maploopreplace($step->{map_type_target}, $maploop))) {
+                my $t = fc($tt);
+                if ($logger->is_debug()) { # performance tune
+                  $logger->debug("Source mapping (type=$level, key=$etargetkey): Changing entry type from '$last_type' to $t");
+                }
+                $etarget->set_type(encode('UTF-8', NFC($t)));
               }
-              $etarget->set_type(encode('UTF-8', NFC($t)));
             }
 
             my $fieldcontinue = 0;
@@ -678,17 +685,18 @@ sub create_entry {
 
             # \nocite{*}
             if ($step->{map_entrykey_starnocited}) {
-              if ($section->is_allkeys_nocite and ($section->is_cite($key) or $section->is_nocite($key))) {  # check if NOT nocited
+              # Only entries which are in the section through \nocite{*} alone
+              if (not $section->is_allkeys_nocite or $section->is_cite($key) or $section->is_nocite($key)) {
                 if ($step->{map_final}) {
                   if ($logger->is_debug()) { # performance tune
-                    $logger->debug("Source mapping (type=$level, key=$key): Key is \\nocite{*}'ed but also either \\cite'd or explicitly \\nocited and step has 'final' set, skipping rest of map ...");
+                    $logger->debug("Source mapping (type=$level, key=$key): Key is not only \\nocite{*}'ed and step has 'final' set, skipping rest of map ...");
                   }
                   next MAP;
                 }
                 else {
                   # just ignore this step
                   if ($logger->is_debug()) { # performance tune
-                    $logger->debug("Source mapping (type=$level, key=$key): Key is \\nocite{*}'ed but also either \\cite'd or explicitly \\nocited, skipping step ...");
+                    $logger->debug("Source mapping (type=$level, key=$key): Key is not only \\nocite{*}'ed, skipping step ...");
                   }
                   next;
                 }
@@ -735,7 +743,10 @@ sub create_entry {
               $last_field = $fieldsource;
               # $fieldsource is already casefolded, which is correct as it does not come
               # from Text::BibTeX's list of fields
-              $last_fieldval = $fieldsource eq 'entrykey' ? $etarget->key : $etarget->get(encode('UTF-8', NFC($fieldsource)));
+              # (a step with only a negated field match has no source field)
+              $last_fieldval = !defined($fieldsource) ? undef
+                : $fieldsource eq 'entrykey' ? $etarget->key
+                : $etarget->get(encode('UTF-8', NFC($fieldsource)));
 
               my $negmatch = 0;
               my $nm;
@@ -799,9 +810,8 @@ sub create_entry {
                   # Now re-instate any unescaped $1 .. $n to get round these being
                   # dynamically scoped and being null when we get here from any
                   # previous map_match
-                  # Be aware that imatch() uses m//g so @imatches can have multiple paren group
-                  # captures which might be useful
-                  $m =~ s/(?<!\\)\$(\d+)/$imatches[$1-1]/ge;
+                  # Captures are inserted literally, not as regular expressions
+                  $m =~ s/(?<!\\)\$(\d+)/quotemeta($imatches[$1] \/\/ '')/ge;
                   unless (@imatches = imatch($last_fieldval, $m, $negmatch, $caseinsensitive)) {
                     # Skip the rest of the map if this step doesn't match and match is final
                     if ($step->{map_final}) {
@@ -859,7 +869,7 @@ sub create_entry {
                 # $fieldtarget and $fieldsource are already casefolded, which is correct as it
                 # does not come from Text::BibTeX's list of fields
                 $etarget->set(encode('UTF-8', NFC($fieldtarget)),
-                              encode('UTF-8', NFC($entry->get(encode('UTF-8', NFC($fieldsource))))));
+                              encode('UTF-8', NFC($etarget->get(encode('UTF-8', NFC($fieldsource))))));
                 $etarget->delete($fieldsource);
 
                 # Now we need to change any annotations of this field to the new target field
@@ -955,7 +965,7 @@ sub create_entry {
                   # Now re-instate any unescaped $1 .. $9 to get round these being
                   # dynamically scoped and being null when we get here from any
                   # previous map_match
-                  $fv =~ s/(?<!\\)\$(\d)/$imatches[$1-1]/ge;
+                  $fv =~ s/(?<!\\)\$(\d)/$imatches[$1] \/\/ ''/ge;
                   if ($logger->is_debug()) { # performance tune
                     $logger->debug("Source mapping (type=$level, key=$etargetkey): Setting field '$field' to '${orig}${fv}'");
                   }
@@ -1079,9 +1089,16 @@ sub _annotation {
     return;
   }
 
-  foreach my $a (split(/\s*;\s*/, $value)) {
+  # Split on semicolons outside of quoted literal annotations
+  foreach my $a ($value =~ m/((?:[^;"]|"[^"]*")+)/g) {
+    $a =~ s/\A\s+|\s+\z//g;
+    next unless length($a);
     my ($item, $part, $annotations) = $a =~ /^\s*(\d+)?:?([^=]+)?=(.+)/;
-    # Is the annotation a literal annotation?
+    unless (defined($annotations)) {
+      biber_warn("Invalid annotation '$a' in field '$field' of entry '$key', ignoring", $bibentry);
+      next;
+    }
+    # Is the annotations a literal annotation?
     my $literal = 0;
     if ($annotations =~ m/^\s*"(.+)"\s*$/) {
       $literal = 1;
@@ -1122,7 +1139,8 @@ sub _literal {
   }
   if ($fc eq 'month') {
     return if $bibentry->get_datafield('month');
-    if ($value and not looks_like_number(num($value))) {
+    # Month names and abbreviations are converted below
+    if ($value and not looks_like_number(num(_hack_month($value)))) {
       biber_warn("legacy month field '$value' in entry '$key' is not an integer - this will probably not sort properly.");
     }
   }
@@ -1151,8 +1169,14 @@ sub _literal {
       $value = $isbn->isbn;
     }
     elsif (Biber::Config->getoption('isbn10')) {
-      $isbn = $isbn->as_isbn10;
-      $value = $isbn->isbn;
+      # 979 ISBNs have no ISBN-10 form
+      if (my $isbn10 = $isbn->as_isbn10) {
+        $isbn = $isbn10;
+        $value = $isbn->isbn;
+      }
+      else {
+        biber_warn("ISBN '$value' in entry '$key' has no ISBN-10 form - leaving it as ISBN-13");
+      }
     }
 
     # Normalise if requested
@@ -1191,11 +1215,19 @@ sub _xsv {
   my ($bibentry, $entry, $value, $tbfield, $field, $form, $lang) = @_;
   my $Srx = Biber::Config->getoption('xsvsep');
   my $S = qr/$Srx/;
+  my $items = [ split(/$S/, $value) ];
 
   # Record any XDATA
-  $bibentry->add_xdata_ref($field, $form, $lang, [ split(/$S/, $value) ]);
+  if ($field eq 'xdata') { # the list of XDATA entries itself
+    $bibentry->add_xdata_ref($field, $form, $lang, $items);
+  }
+  else { # granular XDATA references in the items
+    for (my $i = 0; $i <= $items->$#*; $i++) {
+      $bibentry->add_xdata_ref($field, $form, $lang, $items->[$i], $i);
+    }
+  }
 
-  return Biber::Entry::List->new([ split(/$S/, $value) ]);
+  return Biber::Entry::List->new($items);
 }
 
 # Verbatim fields
@@ -1230,10 +1262,10 @@ sub _range {
   foreach my $value (@values) {
     my $ovalue = $value;
     $value =~ s/~/ /g; # Some normalisation for malformed fields
-    $value =~ m/\A\s*(\P{Pd}+)\s*\z/xms ||# Simple value without range
-      $value =~ m/\A\s*(\{[^\}]+\}|[^\p{Pd} ]+)\s*(\p{Pd}+)\s*(\{[^\}]+\}|\P{Pd}*)\s*\z/xms ||
-        $value =~ m/\A\s*(.+)(\p{Pd}{2,})(.+)\s*\z/xms || # M-1--M-4
-          $value =~ m/\A\s*(.+)(\p{Pd}+)(.+)\s*\z/xms;# blah M-1
+    $value =~ m/\A\s*(\{[^\}]+\}|\P{Pd}+?)\s*\z/xms ||# Simple or braced value without range
+      $value =~ m/\A\s*(\{[^\}]+\}|[^\p{Pd} ]+)\s*(\p{Pd}+)\s*(\{[^\}]+\}|\P{Pd}*?)\s*\z/xms ||
+        $value =~ m/\A\s*(.+)(\p{Pd}{2,})(.+?)\s*\z/xms || # M-1--M-4
+          $value =~ m/\A\s*(.+)(\p{Pd}+)(.+?)\s*\z/xms;# blah M-1
         my $start = $1;
     my $end;
     if ($2) {
@@ -1267,13 +1299,13 @@ sub _name {
 
   my @tmp = Text::BibTeX::split_list(NFC($value),# Unicode NFC boundary
                                      Biber::Config->getoption('namesep'),
-                                     undef,
-                                     undef,
-                                     undef,
+                                     $entry->filename,
+                                     $entry->line($field),
+                                     'name',
                                      {binmode => 'utf-8', normalization => 'NFD'});
 
   for (my $i = 0; $i <= $#tmp; $i++) {
-    my $name = $tmp[$i];
+    my $name = $tmp[$i] // ''; # empty names (eg. "and and") are undef
 
     # Record any XDATA and skip if we did
     if ($bibentry->add_xdata_ref($field, $form, $lang, $name, $i)) {
@@ -1297,7 +1329,7 @@ sub _name {
       }
     }
 
-    # Consecutive "and" causes Text::BibTeX::Name to segfault
+    # Consecutive "and" gives an empty name
     unless ($name) {
       biber_warn("Name in key '$key' is empty (probably consecutive 'and'): skipping entry '$key'", $bibentry);
       $section->del_citekey($key);
@@ -1317,28 +1349,39 @@ sub _name {
       next unless $no = parsename_x($section, $name, $tbfield, $key);
     }
     else { # Normal bibtex name format
-      # Check for malformed names in names which aren't completely escaped
-      # Too many commas
-      unless ($name =~ m/\A\{\X+\}\z/xms) { # Ignore these tests for escaped names
-        my @commas = $name =~ m/,/g;
-        if ($#commas > 1) {
-          biber_error("Name \"$name\" has too many commas, skipping entry '$key'", 1);
-          $section->del_citekey($key);
-          return 'BIBER_SKIP_ENTRY';
-        }
+      # Too many commas. Only commas outside braces separate name parts.
+      (my $toplevel = $name) =~ s/(\{(?:[^{}]++|(?1))*\})/{}/g;
+      my @commas = $toplevel =~ m/,/g;
+      if ($#commas > 1) {
+        biber_error("Name \"$name\" has too many commas, skipping entry '$key'", 1);
+        $section->del_citekey($key);
+        return 'BIBER_SKIP_ENTRY';
+      }
 
-        # Consecutive commas cause Text::BibTeX::Name to segfault
-        if ($name =~ /,,/) {
-          biber_error("Name \"$name\" is malformed (consecutive commas): skipping entry '$key'", 1);
-          $section->del_citekey($key);
-          return 'BIBER_SKIP_ENTRY';
-        }
+      # Consecutive commas (with only spaces between them) are silently treated
+      # as one comma by Text::BibTeX, which is probably not what was meant
+      if ($toplevel =~ m/,\s*,/) {
+        biber_warn("Name \"$name\" in key '$key' has consecutive commas: skipping entry '$key'", $bibentry);
+        $section->del_citekey($key);
+        return 'BIBER_SKIP_ENTRY';
       }
 
       # Skip names that don't parse for some reason
       # unique name defaults to 0 just in case we are in tool mode otherwise there are spurious
       # uninitialised warnings
-      next unless $no = parsename($section, $name);
+      next unless $no = parsename($section, $name, $field,
+                                  {filename => $entry->filename,
+                                   line     => $entry->line($tbfield),
+                                   num      => $i + 1});
+
+      # A BibTeX format name must have a family part (eg. ", M.F." doesn't).
+      # Extended format names give their parts explicitly, and may have no
+      # family part (eg. with custom nameparts like patronymic/papponymic).
+      if ($no->get_namepart('family') eq '') {
+        biber_warn("Name \"$name\" in key '$key' has no family part: skipping entry '$key'", $bibentry);
+        $section->del_citekey($key);
+        return 'BIBER_SKIP_ENTRY';
+      }
     }
 
     # Deal with implied "et al" in data source
@@ -1465,7 +1508,6 @@ sub _datetime {
           # Save end yeardivision date information
           if (my $yeardivision = $CONFIG_DATE_PARSERS{end}->yeardivision) {
             $bibentry->set_field($datetype . 'endyeardivision', $yeardivision);
-            $bibentry->set_field($datetype . 'endseaason', $yeardivision); # legacy
           }
 
           # must be an hour if there is a time but could be 00 so use defined()
@@ -1501,9 +1543,9 @@ sub _list {
   my ($bibentry, $entry, $value, $tbfield, $field, $form, $lang) = @_;
   my @tmp = Text::BibTeX::split_list(NFC($value),# Unicode NFC boundary
                                      Biber::Config->getoption('listsep'),
-                                     undef,
-                                     undef,
-                                     undef,
+                                     $entry->filename,
+                                     $entry->line($field),
+                                     'list item',
                                      {binmode => 'utf-8', normalization => 'NFD'});
   @tmp = map { (remove_outer($_))[1] } @tmp;
   my $result;
@@ -1527,9 +1569,9 @@ sub _urilist {
   # Unicode NFC boundary (passing to external library)
   my @tmp = Text::BibTeX::split_list(NFC($value),
                                      Biber::Config->getoption('listsep'),
-                                     undef,
-                                     undef,
-                                     undef,
+                                     $entry->filename,
+                                     $entry->line($field),
+                                     'list item',
                                      {binmode => 'utf-8', normalization => 'NFD'});
   my $result;
 
@@ -1564,8 +1606,10 @@ sub cache_data {
   # Convert/decode file
   my $pfilename = preprocess_file($filename, $encoding);
 
+  # Text::BibTeX reports errors with the original data source name (the
+  # preprocessed file keeps its line numbers)
   my $bib = Text::BibTeX::File->new();
-  $bib->open($pfilename, {binmode => 'utf-8', normalization => 'NFD'}) or biber_error("Cannot create Text::BibTeX::File object from $pfilename: $!");
+  $bib->open($pfilename, {binmode => 'utf-8', normalization => 'NFD', filename => $filename}) or biber_error("Cannot create Text::BibTeX::File object from $pfilename: $!");
 
   # Log that we found a data file
   $logger->info("Found BibTeX data source '$filename'");
@@ -1597,7 +1641,7 @@ sub cache_data {
 
     # If an entry has no key, ignore it and warn
     unless ($entry->key) {
-      biber_warn("Invalid or undefined BibTeX entry key in file '$pfilename', skipping ...");
+      biber_warn("Invalid or undefined BibTeX entry key in file '$filename', skipping ...");
       next;
     }
 
@@ -1734,7 +1778,7 @@ sub preprocess_file {
 
   slurp_switchw($ufilename, $buf);# Unicode NFC boundary
 
-  my $lbuf = parse_decode($ufilename);
+  my $lbuf = parse_decode($ufilename, $filename);
 
   if ($logger->is_trace()) {# performance tune
     $logger->trace("Buffer after decoding -> '$lbuf'");
@@ -1755,50 +1799,73 @@ sub preprocess_file {
 =cut
 
 sub parse_decode {
-  my $ufilename = shift;
+  my ($ufilename, $filename) = @_;
   my $dmh = Biber::Config->get_dm_helpers;
-  my $lbuf;
+  my $lbuf = '';
 
   my $bib = Text::BibTeX::File->new();
-  $bib->open($ufilename, {binmode => 'utf-8', normalization => 'NFD'}) or biber_error("Cannot create Text::BibTeX::File object from $ufilename: $!");
+  $bib->open($ufilename, {binmode => 'utf-8', normalization => 'NFD', filename => $filename // $ufilename}) or biber_error("Cannot create Text::BibTeX::File object from $ufilename: $!");
 
   $logger->info("LaTeX decoding ...");
 
+  # The decoded buffer is laid out so that every entry and field starts on
+  # the same line as in the original file, so that Text::BibTeX can report
+  # the original line numbers when the buffer is parsed again.
+  my $curline = 1;
+  my $at_line = sub { # Move to line $l, or add a separator if we are past it
+    my $l = shift;
+    if (defined($l) and $l > $curline) {
+      $lbuf .= "\n" x ($l - $curline);
+      $curline = $l;
+    }
+    elsif (length($lbuf) and $lbuf !~ m/\n\z/) {
+      $lbuf .= ' ';
+    }
+  };
+  my $put = sub {
+    my $text = shift;
+    $lbuf .= $text;
+    $curline += ($text =~ tr/\n//);
+  };
+
   while ( my $entry = Text::BibTeX::Entry->new($bib) ) {
-  if ( $entry->metatype == BTE_REGULAR ) {
-      $lbuf .= '@' . $entry->type . '{' . $entry->key . ',' . "\n";
+    my ($startline) = $entry->line;
+    $at_line->($startline);
+    if ( $entry->metatype == BTE_REGULAR ) {
+      $put->('@' . $entry->type . '{' . $entry->key . ',');
       foreach my $f ($entry->fieldlist) {
-        my $fv = $entry->get(encode('UTF-8', NFC($f))); # NFC boundary: $f is "output" to Text::BibTeX
+        my $fv = $entry->get($f) // ''; # undef for an undefined macro
 
         # Don't decode verbatim fields
         if (not first {fc($f) eq fc($_)} $dmh->{verbs}->@*) {
           $fv = Biber::LaTeX::Recode::latex_decode($fv);
         }
-        $lbuf .= "  $f = {$fv},\n";
+        $at_line->($entry->line($f));
+        $put->("  $f = {$fv},");
       }
-      $lbuf .= "\n" . '}' . "\n\n";
+      $put->('}');
     }
     elsif ($entry->metatype == BTE_PREAMBLE) {
-      $lbuf .= '@PREAMBLE{"';
-      $lbuf .= $entry->value;
-      $lbuf .=  '"}' . "\n";
+      $put->('@PREAMBLE{"' . $entry->value . '"}');
     }
     elsif ($entry->metatype == BTE_COMMENT) {
-      $lbuf .= '@COMMENT{';
-      $lbuf .= $entry->value;
-      $lbuf .=  '}' . "\n";
+      $put->('@COMMENT{' . $entry->value . '}');
     }
     elsif ($entry->metatype == BTE_MACRODEF) {
-      $lbuf .= '@STRING{';
+      $put->('@STRING{');
+      my $sep = '';
       foreach my $f ($entry->fieldlist) {
-        $lbuf .= $f . ' = {' . $entry->get(encode('UTF-8', NFC($f))) . '}';
+        $at_line->($entry->line($f)) if $sep;
+        $put->($sep . $f . ' = {' . ($entry->get($f) // '') . '}');
+        $sep = ',';
       }
-      $lbuf .= "}\n";
+      $put->('}');
     }
     else {
-      $lbuf .= Biber::LaTeX::Recode::latex_decode($entry->print_s);
+      $put->(Biber::LaTeX::Recode::latex_decode($entry->print_s));
     }
   }
+  $put->("\n");
 
   # (Re-)define the old BibTeX month macros to what biblatex wants unless user stops this
   unless (Biber::Config->getoption('nostdmacros')) {
@@ -1834,10 +1901,11 @@ sub parse_decode {
 =cut
 
 sub parsename {
-  my ($section, $namestr) = @_;
+  my ($section, $namestr, $fieldname, $loc) = @_;
+  $loc //= {};
 
   # First sanitise the namestring due to Text::BibTeX::Name limitations on whitespace
-  $namestr =~ s/\A\s*|\s*\z//xms; # leading and trailing whitespace
+  $namestr =~ s/\A\s*|\s*\z//gxms; # leading and trailing whitespace
   # Collapse internal whitespace and escaped spaces like in "Christina A. L.\ Thiele"
   $namestr =~ s/\s+|\\\s/ /g;
   $namestr =~ s/\A\{\{+([^\{\}]+)\}+\}\z/{$1}/xms; # Allow only one enveloping set of braces
@@ -1848,7 +1916,8 @@ sub parsename {
   $namestr =~ s/(\w)\.(\w)/$1. $2/g if Biber::Config->getoption('fixinits');
 
   my %namec;
-  my $name = Text::BibTeX::Name->new({binmode => 'utf-8', normalization => 'NFD'}, NFC($namestr));
+  my $name = Text::BibTeX::Name->new({binmode => 'utf-8', normalization => 'NFD'}, NFC($namestr),
+                                     $loc->{filename}, $loc->{line}, $loc->{num});
 
   # Formats so we can get BibTeX compatible nbsp inserted
   my $l_f = Text::BibTeX::NameFormat->new('l', 0);
@@ -1936,7 +2005,8 @@ sub parsename_x {
   my %namec;
   my %pernameopts;
   foreach my $np (split_xsv($namestr)) {# Can have x inside records so use Text::CSV
-    my ($npn, $npv) = $np =~ m/^(.+)\s*$xnamesep\s*(.+)$/x;
+    # Split at the first separator, trimming spaces around it
+    my ($npn, $npv) = $np =~ m/^\s*(.+?)\s*\Q$xnamesep\E\s*(.+?)\s*$/x;
     $npn = lc($npn);
 
     # per-name options
@@ -1971,10 +2041,12 @@ sub parsename_x {
     }
   }
 
+  my $strip;
   foreach my $np (keys %nps) {
     if (exists($namec{$np})) {
       # Generate any stripped information
       (my $s, $namec{$np}) = remove_outer($namec{$np});
+      $strip->{$np} = $s;
 
       # Protect spaces inside {} when splitting to produce initials
       my $part = $namec{$np};
@@ -2012,7 +2084,8 @@ sub parsename_x {
   # .bbl so as to maintain maximum BibTeX compatibility
   return  Biber::Entry::Name->new(
                                   %nameinfo,
-                                  %pernameopts
+                                  %pernameopts,
+                                  strip => $strip
                                  );
 }
 
@@ -2116,7 +2189,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

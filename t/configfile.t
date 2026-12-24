@@ -3,7 +3,7 @@ use strict;
 use warnings;
 use utf8;
 
-use Test::More tests => 10;
+use Test::More tests => 11;
 use Test::Differences;
 unified_diff;
 
@@ -308,6 +308,7 @@ eq_or_diff(Biber::Config->getoption('sortlocale'), 'testlocale', 'Options 3 - fr
 is_deeply(Biber::Config->getoption('collate_options'), $collopts, 'Options 4 - from config file');
 is_deeply(Biber::Config->getoption('nosort'), $nosort, 'Options 5 - from config file');
 is_deeply(Biber::Config->getoption('noinit'), $noinit, 'Options 6 - from config file');
+is_deeply(Biber::Config->getoption('nolabelwidthcount'), [ {value => q/\x{2E3A}+/} ], 'Options 6a - nolabelwidthcount from config file');
 is_deeply(Biber::Config->getoption('sortcase'), 0, 'Options 7 - from .bcf');
 eq_or_diff(Biber::Config->getoption('decodecharsset'), 'base', 'Options 8 - from defaults');
 # Here the result is a merge of the biblatex option from the .bcf and the option from

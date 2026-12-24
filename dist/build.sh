@@ -34,18 +34,18 @@ function vmoff {
   VBoxManage controlvm bbf-$1 savestate
 }
 
-declare BASE="/usr/local/data/code/biblatex-biber"
-declare DOCDIR=$BASE/doc
-declare BINDIR=$BASE/dist
-declare XSLDIR=$BASE/data
-declare DIR=${1:-"/tmp/b"}
-declare RELEASE=${2:-"development"}
-declare BRANCH=${3:-"dev"}
-declare PACKAGEEXT=$(perl -ne "print \$1 if m/^our \\\$PACKAGEEXT\\s*=\\s*'([^']+)';/;" $BASE/lib/Biber/Config.pm)
-declare BINARYNAME=${4:-"biber$PACKAGEEXT"}
-declare JUSTBUILD=${5:-"0"}
-declare DSCANCACHE=${6:-"0"}
-declare CODESIGN=${7:-"1"}
+BASE="/data/biblatex-biber"
+DOCDIR=$BASE/doc
+BINDIR=$BASE/dist
+XSLDIR=$BASE/data
+DIR=${1:-"/tmp/b"}
+RELEASE=${2:-"development"}
+BRANCH=${3:-"dev"}
+PACKAGEEXT=$(perl -ne "print \$1 if m/^our \\\$PACKAGEEXT\\s*=\\s*'([^']+)';/;" $BASE/lib/Biber/Config.pm)
+BINARYNAME=${4:-"biber$PACKAGEEXT"}
+JUSTBUILD=${5:-"0"}
+DSCANCACHE=${6:-"0"}
+CODESIGN=${7:-"1"}
 
 echo "** Checking out branch '$BRANCH' on farm servers **"
 echo "** If this is not correct, Ctrl-C now **"
@@ -69,7 +69,7 @@ fi
 # time difference is too great between boots
 if [ ! -e $DIR/biber-darwinlegacy_x86_64.tar.gz ]; then
   vmon osx10.6
-  sleep 5
+  until ping -c1 -W1 bbf-osx106 &>/dev/null; do sleep 1; done; echo "bbf-osx106 up"
   ssh philkime@bbf-osx106 "sudo ntpdate ch.pool.ntp.org;cd biblatex-biber;git checkout $BRANCH;git pull;perl ./Build.PL;sudo ./Build installdeps;sudo ./Build install;cd dist/darwinlegacy_x86_64;$SCANCACHE./build.sh;~/pp_osx_codesign_fix biber-darwinlegacy_x86_64;cd ~/biblatex-biber;sudo ./Build realclean"
   scp philkime@bbf-osx106:biblatex-biber/dist/darwinlegacy_x86_64/biber-darwinlegacy_x86_64 $DIR/
   ssh philkime@bbf-osx106 "\\rm -f biblatex-biber/dist/darwinlegacy_x86_64/biber-darwinlegacy_x86_64"
@@ -86,7 +86,7 @@ fi
 # Build farm OSX 64-bit intel
 if [ ! -e $DIR/biber-darwin_x86_64.tar.gz ]; then
   vmon osx10.12 # VM name contains a '.' hostname does not
-  sleep 5
+  until ping -c1 -W1 bbf-osx1012 &>/dev/null; do sleep 1; done; echo "bbf-osx1012 up"
   ssh philkime@bbf-osx1012 "cd biblatex-biber;git checkout $BRANCH;git pull;perl ./Build.PL;sudo ./Build installdeps;sudo ./Build install;cd dist/darwin_x86_64;$SCANCACHE./build.sh;~/pp_osx_codesign_fix biber-darwin_x86_64;cd ~/biblatex-biber;sudo ./Build realclean"
   scp philkime@bbf-osx1012:biblatex-biber/dist/darwin_x86_64/biber-darwin_x86_64 $DIR/
   ssh philkime@bbf-osx1012 "\\rm -f biblatex-biber/dist/darwin_x86_64/biber-darwin_x86_64"
@@ -97,7 +97,7 @@ if [ ! -e $DIR/biber-darwin_x86_64.tar.gz ]; then
     # codesign in Xcode for osx1012 does not have the runtime hardening options
     # --------------------------------------------------------------------------
     scp $DIR/biber-darwin_x86_64 philkime@tree:/tmp/
-    ssh philkime@tree "cd /tmp;security unlock-keychain -p \$(</Users/philkime/.pw) login.keychain;codesign --verbose  --sign 45MA3H23TG --force --timestamp --options runtime biber-darwin_x86_64"
+    ssh philkime@tree "cd /tmp;security unlock-keychain -p \$(</Users/philkime/.pw) login.keychain;codesign --verbose --sign 45MA3H23TG --force --timestamp --options runtime biber-darwin_x86_64"
     \rm $DIR/biber-darwin_x86_64
     scp philkime@tree:/tmp/biber-darwin_x86_64 $DIR/
     ssh philkime@tree "\\rm -f /tmp/biber-darwin_x86_64"
@@ -111,47 +111,45 @@ if [ ! -e $DIR/biber-darwin_x86_64.tar.gz ]; then
   cd $BASE
 fi
 
-# Build farm WMSWIN32
-# DON'T FORGET THAT installdeps WON'T WORK FOR STRAWBERRY INSIDE CYGWIN
-# SO YOU HAVE TO INSTALL MODULE UPDATES MANUALLY
-if [ ! -e $DIR/biber-MSWIN32.zip ]; then
-  vmon wxp32
-  sleep 10
-  ssh philkime@bbf-wxp32 "cd biblatex-biber;git checkout $BRANCH;git pull;perl ./Build.PL;perl Build install;cd dist/MSWIN32;$SCANCACHE./build.bat;cd ~/biblatex-biber;perl Build realclean"
-  scp philkime@bbf-wxp32:biblatex-biber/dist/MSWIN32/biber-MSWIN32.exe $DIR/
-  ssh philkime@bbf-wxp32 "\\rm -f biblatex-biber/dist/MSWIN32/biber-MSWIN32.exe"
-  vmoff wxp32
-  cd $DIR
-  mv biber-MSWIN32.exe $BINARYNAME.exe
-  chmod +x $BINARYNAME.exe
-  /usr/bin/zip biber-MSWIN32.zip $BINARYNAME.exe
-  \rm -f $BINARYNAME.exe
-  cd $BASE
-fi
-
 # Build farm WMSWIN64
 # DON'T FORGET THAT installdeps WON'T WORK FOR STRAWBERRY INSIDE CYGWIN
 # SO YOU HAVE TO INSTALL MODULE UPDATES MANUALLY
 if [ ! -e $DIR/biber-MSWIN64.zip ]; then
   vmon w1064
-  sleep 10
-  ssh phili@bbf-w1064 "cd biblatex-biber;git checkout $BRANCH;git pull;perl ./Build.PL;perl Build install;cd dist/MSWIN64;$SCANCACHE./build.bat;cd ~/biblatex-biber;perl Build realclean"
+  until ping -c1 -W1 bbf-w1064 &>/dev/null; do sleep 1; done; echo "bbf-w1064 up"
+  ssh phili@bbf-w1064 "cd biblatex-biber;git checkout $BRANCH;git pull;/cygdrive/c/Strawberry/perl/bin/perl ./Build.PL;/cygdrive/c/Strawberry/perl/bin/perl Build install;cd dist/MSWIN64;$SCANCACHE./build.bat;cd ~/biblatex-biber;/cygdrive/c/Strawberry/perl/bin/perl Build realclean"
   scp phili@bbf-w1064:biblatex-biber/dist/MSWIN64/biber-MSWIN64.exe $DIR/
   ssh phili@bbf-w1064 "\\rm -f biblatex-biber/dist/MSWIN64/biber-MSWIN64.exe"
   vmoff w1064
   cd $DIR
   mv biber-MSWIN64.exe $BINARYNAME.exe
   chmod +x $BINARYNAME.exe
-  /usr/bin/zip biber-MSWIN64.zip $BINARYNAME.exe
+  zip biber-MSWIN64.zip $BINARYNAME.exe
   \rm -f $BINARYNAME.exe
   cd $BASE
 fi
 
+# Build farm cygwin64
+if [ ! -e $DIR/biber-cygwin64.tar.gz ]; then
+  vmon w1064
+  until ping -c1 -W1 bbf-w1064 &>/dev/null; do sleep 1; done; echo "bbf-w1064 up"
+  ssh phili@bbf-w1064 ". bin/set-biber-cyg-build-env.sh;cd biblatex-biber;git checkout $BRANCH;git pull;/bin/perl ./Build.PL;./Build installdeps;./Build install;cd dist/cygwin64;./build.sh;cd ~/biblatex-biber;./Build realclean"
+  scp phili@bbf-w1064:biblatex-biber/dist/cygwin64/biber-cygwin64.exe $DIR/
+  ssh phili@bbf-w1064 "\\rm -f biblatex-biber/dist/cygwin64/biber-cygwin64.exe"
+  vmoff w1064
+  cd $DIR
+  mv biber-cygwin64.exe $BINARYNAME.exe
+  chmod +x $BINARYNAME.exe
+  tar cf biber-cygwin64.tar $BINARYNAME.exe
+  gzip biber-cygwin64.tar
+  \rm -f $BINARYNAME.exe
+  cd $BASE
+fi
 
 # Build farm Linux 32-bit (built on Ubuntu 14.04.6)
 if [ ! -e $DIR/biber-linux_x86_32.tar.gz ]; then
   vmon l32
-  sleep 10
+  until ping -c1 -W1 bbf-l32 &>/dev/null; do sleep 1; done; echo "bbf-l32 up"
   ssh philkime@bbf-l32 "sudo ntpdate ch.pool.ntp.org;cd biblatex-biber;git checkout $BRANCH;git pull;/usr/local/perl/bin/perl ./Build.PL;sudo ./Build installdeps;sudo ./Build install;cd dist/linux_x86_32;$SCANCACHE./build.sh;cd ~/biblatex-biber;sudo ./Build realclean"
   scp philkime@bbf-l32:biblatex-biber/dist/linux_x86_32/biber-linux_x86_32 $DIR/
   ssh philkime@bbf-l32 "\\rm -f biblatex-biber/dist/linux_x86_32/biber-linux_x86_32"
@@ -168,7 +166,7 @@ fi
 # Build farm Linux 64-bit (built on Ubuntu 16.04)
 if [ ! -e $DIR/biber-linux_x86_64.tar.gz ]; then
   vmon l64
-  sleep 10
+  until ping -c1 -W1 bbf-l64 &>/dev/null; do sleep 1; done; echo "bbf-l64 up"
   ssh philkime@bbf-l64 "sudo ntpdate ch.pool.ntp.org;cd biblatex-biber;git checkout $BRANCH;git pull;/usr/local/perl/bin/perl ./Build.PL;sudo ./Build installdeps;sudo ./Build install;cd dist/linux_x86_64;$SCANCACHE./build.sh;cd ~/biblatex-biber;sudo ./Build realclean"
   scp philkime@bbf-l64:biblatex-biber/dist/linux_x86_64/biber-linux_x86_64 $DIR/
   ssh philkime@bbf-l64 "\\rm -f biblatex-biber/dist/linux_x86_64/biber-linux_x86_64"
@@ -181,23 +179,6 @@ if [ ! -e $DIR/biber-linux_x86_64.tar.gz ]; then
   \rm $BINARYNAME
   cd $BASE
 fi
-
-# Build farm Linux MUSL 64-bit (Alpine)
-# if [ ! -e $DIR/biber-linux-musl_x86_64.tar.gz ]; then
-#   vmon musll64
-#   sleep 10
-#   ssh philkime@bbf-musll64 "sudo ntpdate ch.pool.ntp.org;cd biblatex-biber;git checkout $BRANCH;git pull;/usr/local/perl/bin/perl ./Build.PL;sudo ./Build installdeps;sudo ./Build install;cd dist/linux-musl_x86_64;$SCANCACHE./build.sh;cd ~/biblatex-biber;sudo ./Build realclean"
-#   scp philkime@bbf-musll64:biblatex-biber/dist/linux-musl_x86_64/biber-linux-musl_x86_64 $DIR/
-#   ssh philkime@bbf-musll64 "\\rm -f biblatex-biber/dist/linux-musl_x86_64/biber-linux-musl_x86_64"
-#   vmoff musll64
-#   cd $DIR
-#   mv biber-linux-musl_x86_64 $BINARYNAME
-#   chmod +x $BINARYNAME
-#   tar cf biber-linux-musl_x86_64.tar $BINARYNAME
-#   gzip biber-linux-musl_x86_64.tar
-#   \rm $BINARYNAME
-#   cd $BASE
-# fi
 
 # Stop here if JUSTBUILD is set
 if [ "$JUSTBUILD" = "1" ]; then
@@ -216,9 +197,9 @@ if [ -e $DIR/biber-darwin_x86_64.tar.gz ]; then
   scp biber-darwin_x86_64.tar.gz philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/MacOS/biber-darwin_x86_64.tar.gz
 fi
 
-# Windows 32-bit
-if [ -e $DIR/biber-MSWIN32.zip ]; then
-  scp biber-MSWIN32.zip philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/Windows/biber-MSWIN32.zip
+# Windows cygwin64
+if [ -e $DIR/biber-cygwin64.tar.gz ]; then
+  scp biber-cygwin64.tar.gz philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/Cygwin/biber-cygwin64.tar.gz
 fi
 
 # Windows 64-bit
@@ -235,11 +216,6 @@ fi
 if [ -e $DIR/biber-linux_x86_64.tar.gz ]; then
   scp biber-linux_x86_64.tar.gz philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/Linux/biber-linux_x86_64.tar.gz
 fi
-
-# Linux MUSL 64-bit
-# if [ -e $DIR/biber-linux-musl_x86_64.tar.gz ]; then
-#   scp biber-linux-musl_x86_64.tar.gz philkime,biblatex-biber@frs.sourceforge.net:/home/frs/project/biblatex-biber/biblatex-biber/$RELEASE/binaries/Linux/biber-linux-musl_x86_64.tar.gz
-# fi
 
 # Doc
 cd $DOCDIR

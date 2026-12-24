@@ -3,6 +3,7 @@ use v5.24;
 use strict;
 use warnings;
 
+use Biber::CodePage;
 use Biber::Entry;
 use Biber::Utils;
 use Encode;
@@ -55,17 +56,19 @@ sub new {
 sub set_output_target_file {
   my ($self, $file, $init) = @_;
 
+  my $file_bytes = encode_CS_system( $file );
   $self->{output_target_file} = $file;
-  my $enc_out;
-  if (my $enc = Biber::Config->getoption('output_encoding')) {
-    $enc_out = ":encoding($enc)";
-  }
 
+  # STDOUT: don't create a file called '-' (the output methods open STDOUT)
+  return undef if not ref($file) and $file eq '-';
+
+  # This is only for test suite when output is to a scalar ref
   if (ref($file) eq 'SCALAR') {
-    return IO::File->new($file, ">$enc_out");
+    return open_output($file, Biber::Config->getoption('output_encoding'));
   }
+  # Calls to OS file system use byte strings encoded in the system CS:
   else {
-    return IO::File->new(normalize(Biber::Config->getoption('UFORM'), $file), ">$enc_out");
+    return open_output($file_bytes, Biber::Config->getoption('output_encoding'));
   }
 }
 
@@ -309,7 +312,7 @@ sub get_output_entry {
     my $outenc = Biber::Config->getoption('output_encoding');
     if ($outenc ne 'UTF-8') {
       # Can this entry be represented in the output encoding?
-      if (encode($outenc, NFC($out_string)) =~ /\?/) { # Malformed data encoding char
+      if (not eval { encode($outenc, NFC($out_string), Encode::FB_CROAK | Encode::LEAVE_SRC); 1 }) { # Malformed data encoding char
         # So convert to macro
         $out_string = latex_recode_output($out_string);
         biber_warn("The entry '$key' has characters which cannot be encoded in '$outenc'. Recoding problematic characters into macros.");
@@ -469,7 +472,7 @@ L<https://github.com/plk/biber/issues>.
 =head1 COPYRIGHT & LICENSE
 
 Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-Copyright 2012-2024 Philip Kime, all rights reserved.
+Copyright 2012-2026 Philip Kime, all rights reserved.
 
 This module is free software.  You can redistribute it and/or
 modify it under the terms of the Artistic License 2.0.

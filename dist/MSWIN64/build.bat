@@ -36,7 +36,9 @@ COPY C:\strawberry\perl\site\bin\biber %TEMP%\biber-MSWIN64
 
 SET PAR_VERBATIM=1
 
-CALL pp ^
+SET PATH=C:\Strawberry\perl\site\bin;C:\Strawberry\perl\bin;C:\Strawberry\c\bin;%PATH%
+
+CALL C:\Strawberry\perl\site\bin\pp.bat ^
   --module=deprecate ^
   --module=Biber::Input::file::bibtex ^
   --module=Biber::Input::file::biblatexml ^
@@ -60,15 +62,14 @@ CALL pp ^
   --module=Text::CSV_XS ^
   --module=DateTime ^
   --module=Win32::Unicode ^
-  --link=C:\strawberry\c\bin\libbtparse.dll ^
-  --link=C:\strawberry\c\bin\libxslt-1__.dll ^
-  --link=C:\strawberry\c\bin\libexslt-0__.dll ^
-  --link=C:\strawberry\c\bin\zlib1__.dll ^
-  --link=C:\strawberry\c\bin\libxml2-2__.dll ^
-  --link=C:\strawberry\c\bin\libiconv-2__.dll ^
-  --link=C:\strawberry\c\bin\libssl-1_1-x64__.dll ^
-  --link=C:\strawberry\c\bin\libcrypto-1_1-x64__.dll ^
-  --link=C:\strawberry\c\bin\liblzma-5__.dll ^
+  --link=C:/strawberry/c/bin/libxslt-1__.dll ^
+  --link=C:/strawberry/c/bin/libexslt-0__.dll ^
+  --link=C:/strawberry/c/bin/zlib1__.dll ^
+  --link=C:/strawberry/c/bin/libxml2-2__.dll ^
+  --link=C:/strawberry/c/bin/libiconv-2__.dll ^
+  --link=C:/strawberry/c/bin/libssl-1_1-x64__.dll ^
+  --link=C:/strawberry/c/bin/libcrypto-1_1-x64__.dll ^
+  --link=C:/strawberry/c/bin/liblzma-5__.dll ^
   --addfile="../../data/biber-tool.conf;lib/Biber/biber-tool.conf" ^
   --addfile="../../data/schemata/config.rnc;lib/Biber/config.rnc" ^
   --addfile="../../data/schemata/config.rng;lib/Biber/config.rng" ^
@@ -80,7 +81,7 @@ CALL pp ^
   --addfile="%UCPATH%/CJK;lib/Unicode/Collate/CJK" ^
   --addfile="%UCPATH%/allkeys.txt;lib/Unicode/Collate/allkeys.txt" ^
   --addfile="%UCPATH%/keys.txt;lib/Unicode/Collate/keys.txt" ^
-  --addfile="C:/strawberry/perl/vendor/lib/Mozilla/CA/cacert.pem;lib/Mozilla/CA/cacert.pem" ^
+  --addfile="C:/strawberry/perl/site/lib/Mozilla/CA/cacert.pem;lib/Mozilla/CA/cacert.pem" ^
   --addfile="C:/strawberry/perl/site/lib/Business/ISBN/RangeMessage.xml;lib/Business/ISBN/RangeMessage.xml" ^
   --cachedeps=scancache ^
   --output=biber-MSWIN64.exe ^

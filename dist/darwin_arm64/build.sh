@@ -36,7 +36,7 @@ then
   dyld-shared-cache-extractor /System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e /tmp/libraries
 fi
 
-declare -r perlv='5.38.2_1'
+declare -r perlv='5.44.0'
 declare -r perlvc=$(echo "$perlv" | perl -pe 's/^(.+)\.\d+(?:_\d+)?$/$1/')
 declare ucpath="/opt/homebrew/Cellar/perl/${perlv}/lib/perl5/${perlvc}/Unicode/Collate"
 
@@ -68,6 +68,7 @@ PAR_VERBATIM=1 /opt/homebrew/Cellar/perl/${perlv}/bin/pp \
   --module=List::MoreUtils::PP \
   --module=HTTP::Status \
   --module=HTTP::Date \
+  --module=Specio::XS \
   --module=Encode:: \
   --module=File::Find::Rule \
   --module=IO::Socket::SSL \
@@ -77,6 +78,11 @@ PAR_VERBATIM=1 /opt/homebrew/Cellar/perl/${perlv}/bin/pp \
   --module=DateTime \
   --link=/opt/homebrew/lib/libgdbm.dylib \
   --link=/opt/homebrew/lib/libintl.8.dylib \
+  --link=/opt/homebrew/opt/libthai/lib/libthai.0.dylib \
+  --link=/opt/homebrew/opt/libdatrie/lib/libdatrie.1.dylib \
+  --link=/opt/homebrew/opt/icu4c@78/lib/libicui18n.78.dylib \
+  --link=/opt/homebrew/opt/icu4c@78/lib/libicuuc.78.dylib \
+  --link=/opt/homebrew/opt/icu4c@78/lib/libicudata.78.dylib \
   --link=/tmp/libraries/usr/lib/libz.1.dylib \
   --link=/tmp/libraries/usr/lib/libiconv.2.dylib \
   --link=/tmp/libraries/usr/lib/libssl.dylib \
@@ -84,10 +90,6 @@ PAR_VERBATIM=1 /opt/homebrew/Cellar/perl/${perlv}/bin/pp \
   --link=/tmp/libraries/usr/lib/libxslt.1.dylib \
   --link=/tmp/libraries/usr/lib/libcrypto.dylib \
   --link=/tmp/libraries/usr/lib/liblzma.5.dylib \
-  --link=/opt/homebrew/Cellar/perl/${perlv}/lib/libbtparse.dylib \
-  --link=/opt/homebrew/Cellar/icu4c/74.2/lib/libicui18n.74.dylib \
-  --link=/opt/homebrew/Cellar/icu4c/74.2/lib/libicuuc.74.dylib \
-  --link=/opt/homebrew/Cellar/icu4c/74.2/lib/libicudata.74.dylib \
   --addfile="../../data/biber-tool.conf;lib/Biber/biber-tool.conf" \
   --addfile="../../data/schemata/config.rnc;lib/Biber/config.rnc" \
   --addfile="../../data/schemata/config.rng;lib/Biber/config.rng" \
@@ -96,7 +98,7 @@ PAR_VERBATIM=1 /opt/homebrew/Cellar/perl/${perlv}/bin/pp \
   --addfile="../../lib/Biber/LaTeX/recode_data.xml;lib/Biber/LaTeX/recode_data.xml" \
   --addfile="../../data/bcf.xsl;lib/Biber/bcf.xsl" \
   --addfile="${ucpath}/Locale;lib/Unicode/Collate/Locale" \
-  --addfile="${ucpath}/CJK;lib/Unicode/Collate/CJK;lib/Unicode/Collate/CJK" \
+  --addfile="${ucpath}/CJK;lib/Unicode/Collate/CJK" \
   --addfile="${ucpath}/allkeys.txt;lib/Unicode/Collate/allkeys.txt" \
   --addfile="${ucpath}/keys.txt;lib/Unicode/Collate/keys.txt" \
 --addfile="/opt/homebrew/Cellar/perl/${perlv}/lib/perl5/site_perl/${perlvc}/Mozilla/CA/cacert.pem;lib/Mozilla/CA/cacert.pem" \

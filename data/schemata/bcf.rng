@@ -2194,11 +2194,18 @@
       <oneOrMore>
         <element name="bcf:map_step">
           <choice>
-            <attribute name="map_entry_clone">
-              <data type="string">
-                <param name="minLength">1</param>
-              </data>
-            </attribute>
+            <group>
+              <attribute name="map_entry_clone">
+                <data type="string">
+                  <param name="minLength">1</param>
+                </data>
+              </attribute>
+              <optional>
+                <attribute name="map_entry_nocite">
+                  <value>1</value>
+                </attribute>
+              </optional>
+            </group>
             <group>
               <attribute name="map_entry_new">
                 <data type="string">
@@ -2210,6 +2217,11 @@
                   <param name="minLength">1</param>
                 </data>
               </attribute>
+              <optional>
+                <attribute name="map_entry_nocite">
+                  <value>1</value>
+                </attribute>
+              </optional>
             </group>
             <group>
               <optional>
@@ -2435,7 +2447,7 @@
 </grammar>
 <!--
   Copyright 2009-2012 François Charette and Philip Kime, all rights reserved.
-  Copyright 2012-2024 Philip Kime, all rights reserved.
+  Copyright 2012-2026 Philip Kime, all rights reserved.
 -->
 <!--
   This code is free software.  You can redistribute it and/or

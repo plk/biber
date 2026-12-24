@@ -20,7 +20,7 @@
 
 cp /usr/local/bin/biber /tmp/biber-cygwin
 
-declare -r perlv='5.36'
+declare -r perlv='5.44'
 declare ucpath="/usr/share/perl5/${perlv}/Unicode/Collate"
 
 # Unicode::Collate has a vendor_perl version so has been updated since this
@@ -55,18 +55,17 @@ PAR_VERBATIM=1 pp \
    --module=File::Find::Rule \
    --module=Text::CSV_XS \
    --module=DateTime \
-   --link=/usr/bin/cygz.dll \
-   --link=/usr/bin/cyggcrypt-20.dll \
-   --link=/usr/bin/cygiconv-2.dll \
-   --link=/usr/bin/cyggpg-error-0.dll \
-   --link=/usr/bin/libbtparse.dll \
-   --link=/usr/bin/cygxml2-2.dll \
-   --link=/usr/bin/cygxslt-1.dll \
-   --link=/usr/bin/cygexslt-0.dll \
-   --link=/usr/bin/cygcrypto-1.0.0.dll \
-   --link=/usr/bin/cygssl-1.0.0.dll \
-   --link=/usr/bin/cygdatrie-1.dll \
-   --link=/usr/bin/cygthai-0.dll \
+   --link=/bin/cygz.dll \
+   --link=/bin/cyggcrypt-20.dll \
+   --link=/bin/cygiconv-2.dll \
+   --link=/bin/cyggpg-error-0.dll \
+   --link=/bin/cygxml2-2.dll \
+   --link=/bin/cygxslt-1.dll \
+   --link=/bin/cygexslt-0.dll \
+   --link=/bin/cygcrypto-1.0.0.dll \
+   --link=/bin/cygssl-1.0.0.dll \
+   --link=/bin/cygdatrie-1.dll \
+   --link=/bin/cygthai-0.dll \
    --addfile="../../data/biber-tool.conf;lib/Biber/biber-tool.conf" \
    --addfile="../../data/schemata/config.rnc;lib/Biber/config.rnc" \
    --addfile="../../data/schemata/config.rng;lib/Biber/config.rng" \
@@ -80,7 +79,8 @@ PAR_VERBATIM=1 pp \
    --addfile="${ucpath}/keys.txt;lib/Unicode/Collate/keys.txt" \
    --addfile="/usr/lib/perl5/${perlv}/x86_64-cygwin-threads/PerlIO;lib/PerlIO" \
    --addfile="/usr/lib/perl5/${perlv}/x86_64-cygwin-threads/auto/PerlIO;lib/auto/PerlIO" \
-   --addfile="/usr/share/perl5/vendor_perl/${perlv}/Business/ISBN/RangeMessage.xml;lib/Business/ISBN/RangeMessage.xml" \
+   --addfile="/usr/local/share/perl5/site_perl/${perlv}/Business/ISBN/RangeMessage.xml;lib/Business/ISBN/RangeMessage.xml" \
+   --addfile="/usr/share/perl5/vendor_perl/${perlv}/Specio;lib/Specio" \
    --cachedeps=scancache \
    --output=biber-cygwin64.exe \
    /tmp/biber-cygwin
