@@ -1687,7 +1687,7 @@ sub process_comment {
 sub locale2bcp47 {
   my $localestr = shift;
   return $localestr unless $localestr;
-  return $LOCALE_MAP{$localestr} || $localestr;
+  return $LOCALE_MAP{lc($localestr)} || $localestr;
 }
 
 =head2 rangelen

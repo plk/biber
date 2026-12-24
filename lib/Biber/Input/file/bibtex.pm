@@ -1004,8 +1004,8 @@ sub _create_entry {
   # which is used in every field get/set and so we need to use it to set an
   # entry scope option first, if it exists
   if (my $lid = $e->get(encode('UTF-8', NFC('langid')))) {
-    Biber::Config->set_mslang($k, fc($LOCALE_MAP{$lid}//$lid));
-    Biber::Config->add_entrylang(fc($LOCALE_MAP{$lid}//$lid));
+    Biber::Config->set_mslang($k, fc($LOCALE_MAP{lc($lid)}//$lid));
+    Biber::Config->add_entrylang(fc($LOCALE_MAP{lc($lid)}//$lid));
   }
 
   my $bibentry = Biber::Entry->new($k);

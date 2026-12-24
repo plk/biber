@@ -1246,7 +1246,7 @@ sub inherit_from {
               # Force inherited fields to be langid of entry if it exists and override
               # with annotation
               my $tlang = $lang;
-              my $llid = $LOCALE_MAP{$self->get_field('langid')} if $self->get_field('langid');
+              my $llid = $LOCALE_MAP{lc($self->get_field('langid'))} if $self->get_field('langid');
               if ($dm->is_multiscript($field->{target}) and
                   $llid and
                   $llid ne fc($lang)) {
@@ -1363,7 +1363,7 @@ sub inherit_from {
           # Force inherited fields to be langid of entry if it exists and override
           # with annotation
           my $tlang = $lang;
-          my $llid = $LOCALE_MAP{$self->get_field('langid')} if $self->get_field('langid');
+          my $llid = $LOCALE_MAP{lc($self->get_field('langid'))} if $self->get_field('langid');
           if ($dm->is_multiscript($field) and
               $llid and
               $llid ne fc($lang)) {

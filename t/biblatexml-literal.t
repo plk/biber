@@ -4,7 +4,7 @@ use warnings;
 use utf8;
 no warnings 'utf8';
 
-use Test::More tests => 10;
+use Test::More tests => 11;
 
 use Biber;
 use Biber::Output::bbl;
@@ -71,3 +71,4 @@ $section = run_biber();
 is(field($section, 'langidbcp47', 'langid'), 'english', 'langid - BCP47 tag mapped');
 is(field($section, 'langidbabel', 'langid'), 'german', 'langid - babel name kept');
 is(Biber::Config->get_mslang('langidbcp47'), 'en-us', 'langid - mslang from BCP47 tag');
+is(Biber::Config->get_mslang('langidmixedcase'), 'en-us', 'langid - mslang from mixed case babel name');

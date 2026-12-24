@@ -5,7 +5,7 @@ use utf8;
 no warnings 'utf8' ;
 use open qw/:std :utf8/;
 
-use Test::More tests => 100;
+use Test::More tests => 101;
 use Test::Differences;
 unified_diff;
 
@@ -186,6 +186,7 @@ eq_or_diff(strip_noinit('{C.\bibtexspatium A.}'), '{C.A.}', 'Name strip - 4');
 # Western Frisian: babel names, and biber's own tailoring as
 # Unicode::Collate::Locale has none (y sorts as i, after it when otherwise equal)
 eq_or_diff(locale2bcp47('westernfrisian'), 'fy-nl', 'Frisian locale - 1');
+eq_or_diff(locale2bcp47('USenglish'), 'en-us', 'Mixed case babel name');
 eq_or_diff($Biber::Constants::LOCALE_MAP_R{'fy'}, 'westernfrisian', 'Frisian locale - 2');
 my $fy = Biber::UCollate->new('fy-NL', level => 2);
 ok($fy->is_tailored, 'Frisian collation - tailored');

@@ -860,8 +860,8 @@ sub create_entry {
     # to set an entry scope option first, if it exists
     if (my $lid = $e->findnodes("./$NS:langid")->get_node(1)) {
       $lid = $lid->textContent();
-      Biber::Config->set_mslang($key, fc($LOCALE_MAP{$lid}//$lid));
-      Biber::Config->add_entrylang(fc($LOCALE_MAP{$lid}//$lid));
+      Biber::Config->set_mslang($key, fc($LOCALE_MAP{lc($lid)}//$lid));
+      Biber::Config->add_entrylang(fc($LOCALE_MAP{lc($lid)}//$lid));
     }
 
     my $k = $e->getAttribute('id');
