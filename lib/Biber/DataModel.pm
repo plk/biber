@@ -1383,6 +1383,14 @@ sub generate_bltxml_schema {
           foreach my $field ($dm->get_fields_of_type($ft, $dt)->@*) {
             $writer->startTag('optional');
             $writer->startTag('element', 'name' => "$bltx:$field");
+            # eprint can give its type and class as attributes
+            if ($field eq 'eprint') {
+              foreach my $attr ('type', 'class') {
+                $writer->startTag('optional');
+                $writer->emptyTag('attribute', 'name' => $attr);
+                $writer->endTag(); # optional
+              }
+            }
             $writer->startTag('choice');
             $writer->emptyTag('ref', 'name' => 'xdata');
             $writer->emptyTag('text');# text

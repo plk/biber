@@ -121,6 +121,8 @@ my $l1 = q|    \entry{bltx1}{misc}{useprefix=false}{}
       \field{labelnamesource}{author}
       \field{labeltitlesource}{title}
       \field{addendum}{userc}
+      \field{eprintclass}{hep-th}
+      \field{eprinttype}{arxiv}
       \field{eventday}{16}
       \field{eventendday}{17}
       \field{eventendmonth}{5}
@@ -146,6 +148,9 @@ my $l1 = q|    \entry{bltx1}{misc}{useprefix=false}{}
       \field{urldateera}{ce}
       \field{pages}{1\\bibrangedash 10\\bibrangessep 30\\bibrangedash 34}
       \range{pages}{15}
+      \verb{eprint}
+      \verb 1001.0001
+      \endverb
       \annotation{field}{author}{alt}{}{}{0}{names-ann3}
       \annotation{field}{author}{default}{}{}{0}{names-ann}
       \annotation{field}{language}{default}{}{}{0}{list-ann1}

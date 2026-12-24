@@ -917,15 +917,16 @@ sub _literal {
     $setval = $xdatav;
   }
 
-  # eprint is special case
-  if (fc(_norm($f) eq "$NS:eprint")) {
-    $bibentry->set_datafield('eprinttype', $node->getAttribute('type'));
+  $bibentry->set_datafield(_norm($f), $setval);
+
+  # eprint can give its type and class as attributes (plk/biblatex#1428)
+  if (_norm($f) eq 'eprint') {
+    if (my $et = $node->getAttribute('type')) {
+      $bibentry->set_datafield('eprinttype', $et);
+    }
     if (my $ec = $node->getAttribute('class')) {
       $bibentry->set_datafield('eprintclass', $ec);
     }
-  }
-  else {
-    $bibentry->set_datafield(_norm($f), $setval);
   }
 
   return;
