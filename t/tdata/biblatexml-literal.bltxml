@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bltx:entries xmlns:bltx="http://biblatex-biber.sourceforge.net/biblatexml">
+  <bltx:entry id="isbninvalid" entrytype="book">
+    <bltx:title>Title</bltx:title>
+    <bltx:isbn>123</bltx:isbn>
+  </bltx:entry>
+  <bltx:entry id="isbn979" entrytype="book">
+    <bltx:title>Title</bltx:title>
+    <bltx:isbn>979-10-90636-07-1</bltx:isbn>
+  </bltx:entry>
+  <bltx:entry id="isbn10" entrytype="book">
+    <bltx:title>Title</bltx:title>
+    <bltx:isbn>0-306-40615-2</bltx:isbn>
+  </bltx:entry>
+  <bltx:entry id="langidbcp47" entrytype="book">
+    <bltx:title>Title</bltx:title>
+    <bltx:langid>en-US</bltx:langid>
+  </bltx:entry>
+  <bltx:entry id="langidbabel" entrytype="book">
+    <bltx:title>Title</bltx:title>
+    <bltx:langid>german</bltx:langid>
+  </bltx:entry>
+</bltx:entries>

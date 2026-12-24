@@ -998,7 +998,7 @@ sub _literal {
       }
     }
     # Deal with ISBN options
-    elsif ($f eq "$NS:isbn") {
+    elsif (_norm($f) eq 'isbn') {
       require Business::ISBN;
       my ($vol, $dir, undef) = File::Spec->splitpath( $INC{"Business/ISBN.pm"} );
       $dir =~ s/\/$//;          # splitpath sometimes leaves a trailing '/'
@@ -1013,32 +1013,35 @@ sub _literal {
       if (not $isbn or not $isbn->is_valid) {
         biber_warn("ISBN '$setval' in entry '$key' is invalid - run biber with '--validate_datamodel' for details.");
       }
+      else {
+        # Force to a specified format
+        if (Biber::Config->getoption('isbn13')) {
+          $isbn = $isbn->as_isbn13;
+          $setval = $isbn->isbn;
+        }
+        elsif (Biber::Config->getoption('isbn10')) {
+          # 979 ISBNs have no ISBN-10 form
+          if (my $isbn10 = $isbn->as_isbn10) {
+            $isbn = $isbn10;
+            $setval = $isbn->isbn;
+          }
+          else {
+            biber_warn("ISBN '$setval' in entry '$key' has no ISBN-10 form - leaving it as ISBN-13");
+          }
+        }
 
-      # Force to a specified format
-      if (Biber::Config->getoption('isbn13')) {
-        $isbn = $isbn->as_isbn13;
-        $setval = $isbn->isbn;
-      }
-      elsif (Biber::Config->getoption('isbn10')) {
-        $isbn = $isbn->as_isbn10;
-        $setval = $isbn->isbn;
-      }
-
-      # Normalise if requested
-      if (Biber::Config->getoption('isbn_normalise')) {
-        $setval = $isbn->as_string;
+        # Normalise if requested
+        if (Biber::Config->getoption('isbn_normalise')) {
+          $setval = $isbn->as_string;
+        }
       }
       $bibentry->set_datafield(_norm($f), $setval, $form, $lang);
-    }
-    # Try to sanitise months to biblatex requirements
-    elsif ($f eq "$NS:month") {
-      return _hack_month($setval);
     }
     # Rationalise any bcp47 style langids into babel/polyglossia names
     # biblatex will convert these back again when loading .lbx files
     # We need this until babel/polyglossia support proper bcp47 language/locales
-    elsif ($f eq "$NS:langid" and my $map = $LOCALE_MAP{$setval}) {
-      $bibentry->set_datafield(_norm($f), fc($map), $form, $lang);
+    elsif (_norm($f) eq 'langid' and my $map = $LOCALE_MAP_R{$setval}) {
+      $bibentry->set_datafield(_norm($f), $map, $form, $lang);
     }
     else {
       $bibentry->set_datafield(_norm($f), $setval, $form, $lang);

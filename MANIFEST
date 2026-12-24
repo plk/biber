@@ -47,6 +47,7 @@ TODO.org
 t/annotations.t
 t/basic-misc.t
 t/bcfvalidation.t
+t/biblatexml-literal.t
 t/biblatexml.t
 t/bibtex-aliases.t
 t/bibtex-output.t
@@ -107,6 +108,7 @@ t/tdata/biber-test.conf
 t/tdata/tool-test.conf
 t/tdata/tool-testconfig.conf
 t/tdata/tool-testsort.conf
+t/tdata/biblatexml-literal.bltxml
 t/tdata/biblatexml.bcf
 t/tdata/biblatexml.bltxml
 t/tdata/bibtex-aliases.bcf
