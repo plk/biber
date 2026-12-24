@@ -143,6 +143,9 @@ my $bltxml1 = q|<?xml version="1.0" encoding="UTF-8"?>
         <bltx:item>Наука</bltx:item>
       </bltx:list>
     </bltx:publisher>
+    <bltx:eprint>1001.0001</bltx:eprint>
+    <bltx:eprintclass>hep-th</bltx:eprintclass>
+    <bltx:eprinttype>arxiv</bltx:eprinttype>
     <bltx:pagetotal>240</bltx:pagetotal>
     <bltx:series>Научно-биографическая литература</bltx:series>
     <bltx:title>Мухаммад ибн муса ал-Хорезми. Около 783 – около 850</bltx:title>
