@@ -265,40 +265,51 @@ sub latex_decode {
         # $text =~ s/(?<!\\$re)\{(\X)\}/\x{f}$1\x{e}/g;
         $text =~ s/(?!(?=(?'a'[\s\S]*))(?'b'\\$re\s*(?=\k'a'\z)|(?<=(?=x^|(?&b))[\s\S])))\{(\X)\}/\x{f}$3\x{e}/g;
 
-        # The tie accent spans two letters: \t{oo} -> o U+0361 o
-        $text =~ s/\\t\s*\{(\pL\pM*)(\pL\pM*)\}/$1\x{361}$2/g;
+        # Repeat until nothing changes so that nested accents are decoded from the
+        # inside out, as in \d{\=a} and \={\'{e}}
+        for (1..10) {
+          my $before = $text;
 
-        # Rename protecting braces so that they are not broken by RE manipulations
-        $text =~ s/(\{?)\\($re)\s*\{(\pL\pM*)\}(\}?)/$bracemap->{$1} . $3 . $map->{$2} . $bracemap->{$4}/ge;
-        $text =~ s/(\{)(\pL\pM*)(\})/$bracemap->{$1} . $2 . $bracemap->{$3}/ge;
+          # The tie accent spans two letters: \t{oo} -> o U+0361 o
+          $text =~ s/\\t\s*\{(\pL\pM*)(\pL\pM*)\}/$1\x{361}$2/g;
 
-        # Conditional regexp with code-block condition
-        # non letter macros for diacritics (e.g. \=) can be followed by any letter
-        # but letter diacritic macros (e.g \c) can't (\cS)
-        #
-        # If the RE for the macro doesn't end with a basic LaTeX macro letter (\=), then
-        #   next char can be any letter (\=d)
-        # Else if it did end with a normal LaTeX macro letter (\c), then
-        #   If this was followed by a space (\c )
-        #     Any letter is allowed after the space (\c S)
-        #   Else
-        #     Only a non basic LaTeX letter is allowed (\c-)
-        $text =~ s/\\# slash
-                   ($re)# the diacritic
-                   (\s*)# optional space
-                   (# capture paren
-                     (?(?{$1 !~ m:[A-Za-z]$:})# code block condition (is not a letter?)
-                       \pL # yes pattern
-                     | # no pattern
-                       (?(?{$2}) # code block condition (space matched earlier after diacritic?)
+          # Rename protecting braces so that they are not broken by RE manipulations
+          # The argument braces can already be markers if the argument was itself
+          # an accented letter: \={\'{e}} -> \=\x{1f}é\x{1e}
+          $text =~ s/(\{?)\\($re)\s*[{\x{1f}](\pL\pM*)[}\x{1e}](\}?)/$bracemap->{$1} . $3 . $map->{$2} . $bracemap->{$4}/ge;
+          $text =~ s/(\{)(\pL\pM*)(\})/$bracemap->{$1} . $2 . $bracemap->{$3}/ge;
+
+          # Conditional regexp with code-block condition
+          # non letter macros for diacritics (e.g. \=) can be followed by any letter
+          # but letter diacritic macros (e.g \c) can't (\cS)
+          #
+          # If the RE for the macro doesn't end with a basic LaTeX macro letter (\=), then
+          #   next char can be any letter (\=d)
+          # Else if it did end with a normal LaTeX macro letter (\c), then
+          #   If this was followed by a space (\c )
+          #     Any letter is allowed after the space (\c S)
+          #   Else
+          #     Only a non basic LaTeX letter is allowed (\c-), but not a brace,
+          #     brace marker or macro, which start a braced or nested argument (\d{\=a})
+          $text =~ s/\\# slash
+                     ($re)# the diacritic
+                     (\s*)# optional space
+                     (# capture paren
+                       (?(?{$1 !~ m:[A-Za-z]$:})# code block condition (is not a letter?)
                          \pL # yes pattern
                        | # no pattern
-                         [^A-Za-z\s]
+                         (?(?{$2}) # code block condition (space matched earlier after diacritic?)
+                           \pL # yes pattern
+                         | # no pattern
+                           [^A-Za-z\s{}\\\x{1f}\x{1e}\x{f}\x{e}]
+                         ) # close conditional
                        ) # close conditional
-                     ) # close conditional
-                     \pM* # optional marks
-                   ) # capture paren
-                   /$3 . $map->{$1}/gxe;
+                       \pM* # optional marks
+                     ) # capture paren
+                     /$3 . $map->{$1}/gxe;
+
+          last if $text eq $before;
+        }
       }
     }
 
@@ -323,11 +334,16 @@ sub latex_decode {
     # or
     # \frac{a}{b}
     #
+    # Only do this for letters. Matching any character would also match braces and whitespace,
+    # losing the empty argument in things like {\^{}} or \^{ } so that the macro takes whatever
+    # follows as its argument. It would also break things like \={–} with pdflatex, where an
+    # unbraced multi-byte character is not a single argument
+    #
     # This horrible RE is the very clever variable-look-behind implementation from:
     # http://www.drregex.com/2019/02/variable-length-lookbehinds-actually.html
     # Perl 5.30 has limited (<255 chars) VLB but it doesn't work here as it can't be determined
     # that it's <255 chars by the parser
-    $text =~ s/(?!(?=(?'a'[\s\S]*))(?'b'\\\pL+(?:\{[^{]+\})*(?=\k'a'\z)|(?<=(?=x^|(?&b))[\s\S])))[{\x{1f}](\X)[}\x{1e}]/$3/g;
+    $text =~ s/(?!(?=(?'a'[\s\S]*))(?'b'\\\pL+(?:\{[^{]+\})*(?=\k'a'\z)|(?<=(?=x^|(?&b))[\s\S])))[{\x{1f}](\pL\pM*)[}\x{1e}]/$3/g;
 
     # Put back any brace markers left after doing the brace elimination as
     # we only want to eliminate braces introduced as part of decoding, not
