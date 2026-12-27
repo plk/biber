@@ -5,7 +5,7 @@ use utf8;
 no warnings 'utf8' ;
 use open qw/:std :utf8/;
 
-use Test::More tests => 100;
+use Test::More tests => 111;
 use Test::Differences;
 unified_diff;
 
@@ -86,6 +86,23 @@ eq_or_diff(NFC(latex_decode("{M\\'at\\'e}")), '{Máté}', 'latex decode accent 3
 eq_or_diff(NFC(latex_decode("R{\\'egis}")), 'R{égis}', 'latex decode accent 4');
 eq_or_diff(NFC(latex_decode("\\frac{a}{b}")), '\frac{a}{b}', 'latex decode accent 5');
 eq_or_diff(NFC(latex_decode("\\textuppercase{\\'e}")), '\textuppercase{é}', 'latex decode accent 6');
+# Accent macros with an empty argument are literal accent characters. The empty braces must
+# be kept, otherwise the macro takes whatever follows it as its argument
+eq_or_diff(latex_decode('X \^{} Y'), 'X \^{} Y', 'latex decode empty accent 1');
+eq_or_diff(latex_decode('X {\^{}} Y'), 'X {\^{}} Y', 'latex decode empty accent 2 (with explicit brace protection)');
+eq_or_diff(latex_decode('X {\~{}} Y'), 'X {\~{}} Y', 'latex decode empty accent 3 (with explicit brace protection)');
+eq_or_diff(latex_decode('X \^{ } Y'), 'X \^{ } Y', 'latex decode empty accent 4 (whitespace argument)');
+# Braces around non-letter arguments must be kept too: without them, pdflatex fails on
+# multi-byte characters
+eq_or_diff(latex_decode('\^{1}2'), '\^{1}2', 'latex decode non-letter accent 1');
+eq_or_diff(latex_decode('\={–}'), '\={–}', 'latex decode non-letter accent 2');
+# Nested accents are decoded from the inside out. Letter macros like \d must not take the
+# brace or macro of a nested argument as their argument
+eq_or_diff(NFC(latex_decode('\d{\=a}')), NFC("a\x{323}\x{304}"), 'latex decode nested accent 1');
+eq_or_diff(NFC(latex_decode("\\={\\'{e}}")), NFC("e\x{301}\x{304}"), 'latex decode nested accent 2');
+eq_or_diff(NFC(latex_decode('\d{\^{e}}')), 'ệ', 'latex decode nested accent 3');
+eq_or_diff(NFC(latex_decode("\\'{\\^{a}}")), 'ấ', 'latex decode nested accent 4');
+eq_or_diff(NFC(latex_decode("\\c{\\'{c}}")), 'ḉ', 'latex decode nested accent 5');
 eq_or_diff(NFC(latex_decode("\\DH{}and\\dj{}and\\'{c}, H.")), 'Ðandđandć, H.', 'latex reversing recoding test 1');
 eq_or_diff(NFC(latex_decode("{\\DH{}and\\dj{}and\\'{c}, H.}")), '{Ðandđandć, H.}', 'latex reversing recoding test 2');
 eq_or_diff(latex_encode(NFD('Ðandđandć, H.')), '\\DH{}and\\dj{}and\\\'{c}, H.', 'latex reversing recoding test 3');
